@@ -24,6 +24,25 @@ SILVER_COLUMNS = [
 # by the gene overlapping them (by more than evaluate.OVERLAP_MIN_BP) on the
 # other side: nothing, a gene on the same strand (another frame), or a gene on
 # the opposite strand. False positives at contig edges are counted apart.
+# Oracle-stop mode: the caller is given the stops of the real genes and only
+# chooses starts, so only start accuracy means anything.
+ORACLE_COLUMNS = {
+    'genome_id': 'genome',
+    'impl': 'impl',
+    'n_pred': 'n_pred',
+    'n_verified': 'n_verified',
+    'verified_stop_found': 'v:stop',
+    'start_acc': 'v:start_acc',
+    'verified_start_too_long': 'v:long',
+    'verified_start_too_short': 'v:short',
+    'verified_start_partial': 'v:partial',
+    'n_silver': 'n_silver',
+    'silver_stop_found': 's:stop',
+    'silver_start_acc': 's:start_acc',
+    'silver_start_too_long': 's:long',
+    'silver_start_too_short': 's:short',
+}
+
 ERROR_COLUMNS = {
     'genome_id': 'genome',
     'impl': 'impl',
@@ -63,12 +82,14 @@ def main():
     paths.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
     genomes = pd.DataFrame(summary['genomes'])
-    metrics = pd.DataFrame(summary['metrics'])
+    all_metrics = pd.DataFrame(summary['metrics'])
+    metrics = all_metrics[all_metrics['mode'] == 'full']
+    oracle = all_metrics[all_metrics['mode'] == 'oracle']
     comparisons = pd.DataFrame(summary['comparisons'])
 
     genomes.to_csv(paths.REPORTS_DIR / 'genomes.tsv', sep='\t', index=False)
-    offsets = [c for c in metrics if c.endswith('wrong_start_offsets_codons')]
-    metrics.drop(columns=offsets).to_csv(
+    offsets = [c for c in all_metrics if c.endswith('wrong_start_offsets_codons')]
+    all_metrics.drop(columns=offsets).to_csv(
         paths.REPORTS_DIR / 'metrics.tsv', sep='\t', index=False)
     comparisons.to_csv(paths.REPORTS_DIR / 'comparisons.tsv', sep='\t', index=False)
 
@@ -98,6 +119,12 @@ def main():
     errors = metrics[[c for c in ERROR_COLUMNS if c in metrics]]
     errors = errors[errors['impl'].map(lambda i: not i.endswith('-stub'))] if 'impl' in errors else errors
     print(errors.rename(columns=ERROR_COLUMNS).to_string(index=False, float_format='%.0f'))
+
+    if len(oracle):
+        print('\n== Oracle-stop mode: stops of all reference, verified and silver genes given; starts only')
+        print('   (v = verified set, s = silver set)')
+        cols = {k: v for k, v in ORACLE_COLUMNS.items() if k in oracle}
+        print(oracle[list(cols)].rename(columns=cols).to_string(index=False, float_format='%.3f'))
 
     if len(comparisons):
         print('\n== Agreement between implementations')

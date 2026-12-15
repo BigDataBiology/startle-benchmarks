@@ -137,9 +137,10 @@ IMPLS = {impl.name: impl for impl in [
     # Runs in the `balrog` pixi environment, through bench/balrog_run.py.
     Impl('balrog', _balrog_argv, _balrog_version, tables=frozenset({11, 4})),
     # Phase 2 baselines: most upstream start / most upstream ATG per ORF,
-    # overlaps resolved greedily by length. No oracle-stop mode yet.
-    Impl('startle-longest', _startle_argv(['--model', 'longest']), _startle_version),
-    Impl('startle-atg', _startle_argv(['--model', 'atg']), _startle_version),
+    # overlaps resolved greedily by length (in oracle-stop mode: the start
+    # rule alone, one gene per given stop).
+    Impl('startle-longest', _startle_argv(['--model', 'longest']), _startle_version, oracle_stops=True),
+    Impl('startle-atg', _startle_argv(['--model', 'atg']), _startle_version, oracle_stops=True),
 ]}
 
 

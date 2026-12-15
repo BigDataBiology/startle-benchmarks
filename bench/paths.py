@@ -57,6 +57,11 @@ def run_output(impl: str, version: str, genome_id: str, mode: str = 'full') -> P
     return GENERATED_DIR / 'runs' / mode / _safe(impl) / _safe(version) / f'{_safe(genome_id)}.gff'
 
 
+def stop_list(genome_id: str, ref_version) -> Path:
+    """Stop list given to gene callers in oracle-stop mode (see reference.stop_list)."""
+    return GENERATED_DIR / 'stops' / f'{_safe(genome_id)}.ref{ref_version}.tsv'
+
+
 def timing_output(impl: str, version: str, genome_id: str) -> Path:
     return GENERATED_DIR / 'timing' / _safe(impl) / _safe(version) / f'{_safe(genome_id)}.gff'
 

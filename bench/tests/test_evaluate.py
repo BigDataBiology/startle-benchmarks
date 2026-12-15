@@ -282,3 +282,14 @@ def test_silver_starts_are_scored_separately(tmp_path):
 
 def test_no_silver_metrics_without_silver_set(ref):
     assert 'n_silver' not in evaluate([cds('c1', 11, 22, '+')], ref)
+
+
+def test_stop_list(ref, tmp_path):
+    # Included reference genes (the origin-spanning one keyed at its
+    # normalized stop) plus verified ones; excluded genes are left out.
+    assert reference.stop_list(ref) == [('c1', '+', 22), ('c1', '-', 31), ('circ', '+', 4)]
+    ref.silver = {('c1', '+', 100): 90}
+    out = tmp_path / 'stops.tsv'
+    reference.write_stop_list(ref, out)
+    assert out.read_text() == ('# seqid\tstrand\tstop\n'
+                               'c1\t+\t22\nc1\t+\t100\nc1\t-\t31\ncirc\t+\t4\n')

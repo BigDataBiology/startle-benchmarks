@@ -14,7 +14,7 @@ def load_reference(genome_id, genome_fna, reference_gff, verified_gff, silver_gf
     return reference.load_reference(genome_id, genome_fna, reference_gff, verified_gff, table, silver_gff)
 
 
-def _run(impl_name, version, genome_fna, table, out):
+def _run(impl_name, version, genome_fna, table, out, stops=None):
     impl = impls.get(impl_name)
     current = impl.version()
     if current != version:
@@ -22,7 +22,7 @@ def _run(impl_name, version, genome_fna, table, out):
                            f'({version} -> {current}); re-run jug')
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + '.tmp')
-    m = measure.run(impl.argv(str(genome_fna), table, str(tmp)),
+    m = measure.run(impl.argv(str(genome_fna), table, str(tmp), stops=stops),
                     stderr_path=out.with_name(out.stem + '.stderr'))
     if m['returncode'] != 0:
         raise RuntimeError(f'{impl_name} failed (exit {m["returncode"]}): {m["stderr_tail"]}')
@@ -31,10 +31,34 @@ def _run(impl_name, version, genome_fna, table, out):
 
 
 @TaskGenerator
+def write_stop_list(ref, code_version):
+    """The oracle-stop list of one genome; returns its path.
+
+    `code_version` is reference.VERSION, so changing reference.py rewrites it.
+    """
+    out = paths.stop_list(ref.genome_id, code_version)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + '.tmp')
+    reference.write_stop_list(ref, tmp)
+    os.replace(tmp, out)
+    return str(out)
+
+
+@TaskGenerator
 def run_impl(impl_name, version, genome_id, genome_fna, table):
     out = paths.run_output(impl_name, version, genome_id)
     m = _run(impl_name, version, genome_fna, table, out)
     return {'impl': impl_name, 'version': version, 'genome_id': genome_id, 'mode': 'full',
+            'gff': str(out), 'measure': m}
+
+
+@TaskGenerator
+def run_impl_oracle(impl_name, version, genome_id, genome_fna, table, stops):
+    """Oracle-stop mode: the caller gets the stops (from write_stop_list) and
+    chooses only the starts."""
+    out = paths.run_output(impl_name, version, genome_id, mode='oracle')
+    m = _run(impl_name, version, genome_fna, table, out, stops=stops)
+    return {'impl': impl_name, 'version': version, 'genome_id': genome_id, 'mode': 'oracle',
             'gff': str(out), 'measure': m}
 
 

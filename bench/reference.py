@@ -25,7 +25,7 @@ Key = tuple[str, str, int]   # (seqid, strand, 3' coordinate)
 
 # Bump whenever the logic in this module changes: it is passed to the Jug
 # task, so cached references are recomputed.
-VERSION = 3
+VERSION = 4
 
 
 @dataclass
@@ -171,3 +171,24 @@ def load_reference(genome_id: str, genome_fna, reference_gff, verified_gff, tabl
     if silver_gff is not None:
         ref.silver = _load_starts(silver_gff, seqs, lengths, table, ref, 'silver')
     return ref
+
+
+def stop_list(ref: Reference) -> list[Key]:
+    """Stops given to a gene caller in oracle-stop mode, sorted.
+
+    Every included reference gene plus the verified and silver genes, so that
+    a model sees all the real genes (e.g. for self-training) even though only
+    the verified and silver starts are scored. Excluded reference genes are
+    left out: they are not clean ORFs.
+    """
+    return sorted(set(ref.genes) | set(ref.verified) | set(ref.silver))
+
+
+def write_stop_list(ref: Reference, path) -> None:
+    """Write `stop_list(ref)` as the TSV that oracle-stop callers read:
+    seqid, strand, 1-based coordinate of the stop codon's last base (the 3'
+    key: GFF end on +, GFF start on -)."""
+    with open(path, 'w') as f:
+        f.write('# seqid\tstrand\tstop\n')
+        for seqid, strand, pos in stop_list(ref):
+            f.write(f'{seqid}\t{strand}\t{pos}\n')

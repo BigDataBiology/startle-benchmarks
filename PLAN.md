@@ -187,10 +187,13 @@ first-order chain with soft β, broadening, advanced) are in startle's
 `docs/roadmap.md`. Each ends with a results table from this benchmark. The
 benchmark work each one needs:
 
-- **Phase 2:** oracle-stop mode, i.e. a `mode` argument to `run_impl`
-  (`paths.run_output` already takes one) and a stop-list file per genome,
-  written to `generated/`, built from the verified set's stops. Register
-  `startle-longest` and `startle-atg`.
+- **Phase 2 (done):** register `startle-longest` and `startle-atg`, and
+  oracle-stop mode: `run_impl_oracle` gets a stop-list file per genome
+  (`write_stop_list`, in `generated/stops/`). The list holds the stops of all
+  included reference genes plus the verified and silver ones, not only the
+  verified ones, so that a self-training model sees every real gene; only the
+  verified and silver starts are scored. Oracle mode runs only on genomes
+  with a verified or silver set, for implementations with `oracle_stops`.
 - **Phase 3:** one implementation per feature added, for the ablation table.
 - **Phase 4:** tables stratified by GC and initiation class.
 - **Phase 5:** Datasets items 3–6 below.

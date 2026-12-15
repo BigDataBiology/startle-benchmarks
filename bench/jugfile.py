@@ -33,12 +33,20 @@ for g in genomes:
     ref = tasks.load_reference(g.genome_id, fna, _timed(files.reference), _timed(files.verified),
                                _timed(files.silver), g.translation_table, reference.VERSION)
     refs.append(ref)
+    # Oracle-stop mode only where there are starts to score.
+    stops = None
+    if files.verified is not None or files.silver is not None:
+        stops = tasks.write_stop_list(ref, reference.VERSION)
     runs = {}
     for name in impls.BENCHMARKED:
-        if g.translation_table not in impls.get(name).tables:
+        impl = impls.get(name)
+        if g.translation_table not in impl.tables:
             continue
         runs[name] = tasks.run_impl(name, versions[name], g.genome_id, fna, g.translation_table)
         metrics.append(tasks.evaluate_run(runs[name], ref, evaluate.VERSION))
+        if stops is not None and impl.oracle_stops:
+            oracle = tasks.run_impl_oracle(name, versions[name], g.genome_id, fna, g.translation_table, stops)
+            metrics.append(tasks.evaluate_run(oracle, ref, evaluate.VERSION))
     for a, b in impls.COMPARE:
         if a in runs and b in runs:
             comparisons.append(tasks.compare_runs(runs[a], runs[b], evaluate.VERSION))
