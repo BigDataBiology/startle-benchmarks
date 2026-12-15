@@ -1,18 +1,54 @@
-# orf
+# startle-benchmarks
 
-A gene predictor for microbial genomes that aims to improve on Prodigal, and
-the benchmark to measure it. See `GOALS.md`, `PLAN.md` and `design-notes.md`.
+The benchmark for [startle](https://github.com/luispedro/startle), a gene
+predictor for microbial genomes. It compares startle with Prodigal, pyrodigal
+and Balrog: start-site accuracy against experimentally verified starts, 3′
+accuracy against reference annotations, plus time and memory. See `PLAN.md`.
 
 ## Quick start
 
 ```bash
+git clone --recurse-submodules https://github.com/luispedro/startle-benchmarks.git
+cd startle-benchmarks
 pixi install -e balrog   # Balrog's own environment (PyTorch, MMseqs2)
-pixi run build    # build the Rust gene caller (startle/)
+pixi run build    # build startle (the startle/ submodule)
 pixi run fetch    # download genomes and verified starts into external/
 pixi run bench    # run the benchmark (run in several terminals for parallelism)
 pixi run report   # print tables; also written to generated/reports/
 pixi run test     # Python and Rust tests
 ```
+
+## The startle submodule
+
+`startle/` is a git submodule pinned to a specific startle commit, so every
+commit here records exactly which version of startle it benchmarks. The
+benchmark only uses startle's command-line interface and its GFF3 output (the
+contract in `PLAN.md`). Jug results are keyed on a hash of the startle
+binary, so rebuilding it invalidates startle's results, committed or not.
+`pixi run report` prints the startle commit the results come from.
+
+To work on startle and benchmark the changes:
+
+```bash
+cd startle
+git switch main            # a submodule checkout starts on a detached HEAD
+# ... edit, then:
+pixi run bench && pixi run report
+git commit -a && git push  # in startle
+cd ..
+git add startle
+git commit                 # records the new startle commit; put the results table in the message
+```
+
+Recommended settings for this repository:
+
+```bash
+git config push.recurseSubmodules check   # refuse to push if startle's commit is not pushed
+git config submodule.recurse true         # pull/checkout also update startle/
+```
+
+To move to the latest startle `main` without editing it:
+`git submodule update --remote startle`.
 
 ## Where data lives
 

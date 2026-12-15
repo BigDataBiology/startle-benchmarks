@@ -3,7 +3,6 @@
 # Benchmark outputs: re-create with `pixi run bench` / `pixi run report`
 /generated/
 # Build and environment
-/startle/target/
 /.pixi/
 *.jugdata/
 __pycache__/

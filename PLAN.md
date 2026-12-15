@@ -1,7 +1,9 @@
 # Plan
 
-*Written 2026-12-15. See `GOALS.md` for the aim and `design-notes.md` for the
-modelling background.*
+*Written 2026-12-15.* This is the plan for the benchmark. The gene caller,
+[startle](https://github.com/luispedro/startle), has its own `GOALS.md`,
+`docs/design-notes.md` (modelling background) and `docs/roadmap.md`
+(modelling phases).
 
 ## Principles
 
@@ -19,14 +21,14 @@ modelling background.*
 | Part | Technology |
 |---|---|
 | Benchmarking framework | Python, Jug for job coordination |
-| New gene caller | Rust (`startle`) |
+| New gene caller | Rust (`startle`, a separate repository, included as a git submodule) |
 | Environment | pixi (conda-forge + bioconda). Rust crates via cargo only |
 
 Repository layout:
 
 ```
 pixi.toml              # environment and tasks (build, fetch, bench, test, report)
-startle/              # Rust crate (Cargo.toml, src/, tests/)
+startle/               # git submodule: the startle repository (Rust crate)
 bench/                 # Python package
   paths.py             # the only place that knows where data lives
   jugfile.py           # task graph
@@ -72,7 +74,7 @@ are plain URLs pinned by checksum.) Rust crates to start with
 
 pixi tasks:
 
-- `pixi run build`: `cargo build --release` in `startle/`
+- `pixi run build`: `cargo build --release` in the `startle/` submodule
 - `pixi run fetch`: download into `external/` and verify checksums
   (`python -m bench.datasets check` re-verifies)
 - `pixi run bench`: `jug execute bench/jugfile.py`; for N workers, run it in
@@ -294,95 +296,22 @@ Original plan:
   start accuracy on the EcoGene set is in the range reported in the literature
   (roughly 90%+). If it isn't, the evaluator is wrong.
 
-### Phase 2: trivial Rust baselines
+### Phases 2–6: the model
 
-These set the floor that any real model has to beat.
+The modelling phases (trivial Rust baselines, α-only model with self-training,
+first-order chain with soft β, broadening, advanced) are in startle's
+`docs/roadmap.md`. Each ends with a results table from this benchmark. The
+benchmark work each one needs:
 
-- **ORF enumeration** in Rust, both strands, with the **translation table as
-  data**: a stop set plus a start set with priors. Include tables 11, 4 and 25
-  from the start, because this is cheap to design in now and painful to
-  retrofit. Handle `N` runs, contig edges (partial ORFs) and circular
-  replicons.
-- **Baselines:**
-  - `startle-longest`: for each stop, the most upstream start. Keep ORFs
-    ≥ 90 bp, and resolve overlaps greedily by length.
-  - `startle-atg`: as above, but take the most upstream ATG if any, else
-    GTG/TTG.
-- **Oracle-stop mode:** `--stops file`, so only the start choice is evaluated.
-- The table-4 genome (*M. genitalium* G37) is in the benchmark. A table-11
-  run on it should show fragmented genes, which is a cheap end-to-end check of table handling.
-- **Exit:** baselines run on E. coli and the table-4 genome. Their numbers
-  bracket the problem: how far "longest ORF" is from Prodigal.
-
-### Phase 3: α-only model with self-training
-
-Add features one at a time and benchmark each:
-
-1. **Coding potential** for the start→stop stretch: codon or hexamer
-   log-likelihood ratio against a background (e.g. a model of shuffled or
-   non-coding sequence). Scored as an LLR, so weak ORFs fall below zero.
-2. **Start-codon priors:** ATG/GTG/TTG frequencies, learned per genome.
-3. **RBS:** first a fixed SD-motif scan with spacer-dependent scores, then a
-   learned motif (Prodigal-style motif/spacer bins). Also a "no RBS" state for
-   leaderless and non-SD genes.
-4. **Hard EM (Viterbi training):** call genes, re-estimate α, repeat until
-   stable.
-
-Decoding:
-
-- in oracle-stop mode, independent argmax per stop;
-- in full mode, a weighted-interval DP with hard constraints only (β ∈ {0,
-  −∞}). Per `design-notes.md` this is exact and has the same argmax as the
-  original QUBO.
-
-**Exit:** α-only results across the Phase 1–2 genomes, with an ablation showing
-the contribution of each feature.
-
-### Phase 4: first-order chain with soft β (the key experiment)
-
-- A gene-level chain DP over (start, stop) candidates with a look-back window.
-- Soft β:
-  - intergenic distance by strand configuration;
-  - small-overlap bonuses (1/4 bp coupling);
-  - overlap penalties.
-  Start with hand-set values that mimic Prodigal's `intergenic_mod`, then
-  learn them in the EM loop.
-- The rightmost-coverage feasibility check for "f r r"-type configurations
-  (see `design-notes.md`), or at least a counter of violations.
-- **Experiment:** (a) α-only vs (b) α + β vs (c) Prodigal, stratified by GC and
-  initiation class.
-- **Exit:**
-  - If (a) ≈ (b), stop investing in β and go to α features (Phase 5).
-  - If (b) > (a), keep β and consider second-order terms.
-
-### Phase 5: broaden
-
-- Bring in the full verified-start set, the rest of the diversity panel and
-  more StartLink+ genomes (Datasets items 3–6).
-- **Translation tables in earnest:**
-  - test 4 and 25 against references;
-  - decide on **automatic table detection**, e.g. decode under 11 and 4 and
-    compare coding density and gene-length distributions. Check what Prodigal
-    does here (`main.c`) before designing our own;
-  - check whether recoded phages (TAG/TGA reassigned, e.g. crAss-like phages)
-    need to be supported.
-- Non-canonical starts (CTG, ATT, ATC) as low-prior candidates. Measure
-  whether they help or only add false starts.
-- High-GC and non-SD genomes: this is where design-notes expects the remaining
-  errors, so improve α here (better RBS models, leaderless state, upstream
-  features).
-- Metagenomic fragments: decide between Prodigal-style pre-trained model bins
-  and training on pooled contigs.
-
-### Phase 6: advanced
-
-- Forward–backward posteriors per start, with a calibration metric.
-- Soft EM, or CRF training on verified starts. Hold out whole genomes, ideally
-  whole phyla.
-- Second-order terms, if Phase 4 shows they could pay off.
-- Performance work: memory layout, parallelism across contigs (rayon), and
-  speed/memory comparison with Prodigal on large genomes and metagenomes.
-- Python bindings (PyO3/maturin) if useful for the benchmark or for users.
+- **Phase 2:** oracle-stop mode, i.e. a `mode` argument to `run_impl`
+  (`paths.run_output` already takes one) and a stop-list file per genome,
+  written to `generated/`, built from the verified set's stops. Register
+  `startle-longest` and `startle-atg`.
+- **Phase 3:** one implementation per feature added, for the ablation table.
+- **Phase 4:** tables stratified by GC and initiation class.
+- **Phase 5:** Datasets items 3–6 below.
+- **Phase 6:** a calibration metric (reliability curve, Brier score) once
+  startle outputs posteriors.
 
 ## Downstream benchmark and `--fast` mode
 
@@ -467,29 +396,11 @@ pyrodigal (see below).
 
 ### `startle --fast`
 
-This is not a separate program. It is a configuration of the same pipeline
-that skips the expensive steps. Candidates, fastest first:
-
-1. **naive**: as SemiBin2, i.e. all six frames and no overlap resolution. This
-   is the Phase 2 ORF enumeration without the greedy step.
-2. **naive + overlap resolution**: the same as `startle-longest`.
-3. **naive + a cheap coding filter**: a fixed, pre-trained codon or hexamer
-   model, possibly binned by GC like Prodigal's meta models, with no
-   self-training. Its main job is to drop shadow-frame ORFs.
-4. **one round of self-training** instead of EM to convergence.
-
-Each candidate is registered as a `startle-fast-*` implementation. `--fast`
-becomes whichever candidates are on the Pareto front (downstream discrepancy
-against total time), possibly as levels (`--fast=1..3`).
-
-Output requirements this adds:
-
-- **protein FASTA with Prodigal-compatible headers**
-  (`>contig_N # start # end # strand # ...`), because several tools parse
-  them;
-- probably a **Prodigal-compatible CLI** (`-i -a -d -o -f -p -g -q`). Then a
-  `prodigal` wrapper placed first on `PATH` lets us run tools unmodified, which
-  also measures how the tool really behaves when used normally.
+The candidate fast configurations, and the output they need (protein FASTA
+with Prodigal-compatible headers, a Prodigal-compatible CLI), are in
+startle's `docs/roadmap.md`. Each candidate is registered here as a
+`startle-fast-*` implementation, and `--fast` becomes whichever candidates are
+on the Pareto front (downstream discrepancy against total time).
 
 ### Datasets
 
@@ -544,25 +455,10 @@ point per gene caller.
 
 ## Complexity to handle, and when
 
-| Issue | Phase | Notes |
-|---|---|---|
-| Translation tables 11 / 4 / 25 (stop and start sets as data) | 2 | design in from the start |
-| Automatic table detection | 5 | compare with Prodigal's behaviour |
-| Recoded phages | 5 | decide whether in scope |
-| Selenocysteine / pyrrolysine readthrough | — | out of scope; excluded from references, counted |
-| Programmed frameshifts, pseudogenes | — | out of scope; excluded from references |
-| Circular replicons, genes spanning the origin | 2 | |
-| Contig edges and partial genes | 2 | GFF `partial` attribute; needed for metagenomes |
-| Ambiguous bases / N runs | 2 | no ORF may span a long N run |
-| Multi-contig drafts: pooled training | 3 | |
-| Minimum gene length; short genes | 2–3 | 90 bp to start; revisit for sORFs |
-| Non-canonical start codons | 5 | |
-| Leaderless / non-SD initiation | 3, 5 | "no RBS" state in α |
-| rRNA/tRNA regions producing false ORFs | 5 | measure first; masking is optional |
-| Metagenomic mode (no per-genome training) | 5 | |
-| Posteriors / confidence output | 6 | |
-| Protein FASTA with Prodigal-compatible headers | downstream | needed by CheckM2/GUNC/RGI/eggNOG-mapper |
-| Prodigal-compatible CLI (drop-in on `PATH`) | downstream | lets tools run unmodified |
+Moved to startle's `docs/roadmap.md`. On the benchmark side, the cases that
+are out of scope for the gene caller (selenocysteine/pyrrolysine readthrough,
+programmed frameshifts, pseudogenes, partial and joined features) are
+excluded from the reference sets and counted, so the exclusions stay visible.
 
 ## Open questions
 
@@ -573,9 +469,6 @@ point per gene caller.
   current RefSeq?
 - Is GeneMarkS-2's licence compatible with including it in a published
   benchmark?
-- Output: GFF3 only, or also protein FASTA and per-gene score tables?
-  The downstream benchmark needs protein FASTA with Prodigal-compatible
-  headers; per-gene scores are still open.
 - Downstream: does each tool call the `prodigal` binary or pyrodigal, and
   in which mode? What does CheckM2 compute from `--genes` input when it has
   no nucleotide sequence (coding density needs the genome length)?

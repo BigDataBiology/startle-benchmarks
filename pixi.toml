@@ -1,6 +1,6 @@
 [workspace]
-name = "orf"
-description = "A microbial gene predictor that improves on Prodigal, and the benchmark to show it"
+name = "startle-benchmarks"
+description = "Benchmark for startle, a microbial gene predictor, against Prodigal and other gene callers"
 channels = ["conda-forge", "bioconda"]
 platforms = ["linux-64"]
 
@@ -32,6 +32,7 @@ numpy = "<2.4"
 balrog = { features = ["balrog"], no-default-feature = true }
 
 [tasks]
+# startle/ is a git submodule; `git submodule update --init` if it is empty.
 build = { cmd = "cargo build --release", cwd = "startle" }
 # Downloads go to external/ (re-downloadable; safe to delete).
 fetch = "python -m bench.datasets fetch"
