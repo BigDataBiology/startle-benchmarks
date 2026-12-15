@@ -109,6 +109,19 @@ def _startle_version() -> str:
     return h[:16]
 
 
+def startle_commit() -> str:
+    """The startle submodule's commit, for reports (`-dirty` if it has local changes).
+
+    Only informative: the binary hash (``_startle_version``) is what keys the
+    results.
+    """
+    if not (paths.STARTLE_DIR / '.git').exists():
+        return 'unknown (submodule not checked out)'
+    p = subprocess.run(['git', '-C', str(paths.STARTLE_DIR), 'describe', '--always', '--dirty', '--tags'],
+                       capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else 'unknown'
+
+
 def _startle_argv(variant_args):
     def argv(genome, table, out, stops=None):
         a = [str(paths.STARTLE_BIN), '-i', genome, '-o', out, '-g', str(table), *variant_args]

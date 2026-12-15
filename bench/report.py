@@ -7,7 +7,7 @@ import sys
 import jug
 import pandas as pd
 
-from . import paths
+from . import impls, paths
 
 METRIC_COLUMNS = [
     'genome_id', 'impl', 'n_pred', 'n_ref', 'sens_3p', 'prec_3p',
@@ -109,6 +109,7 @@ def main():
         t.to_csv(paths.REPORTS_DIR / 'timings.tsv', sep='\t', index=False)
         print('\n== Timings (median of repeated single-worker runs)')
         print(t.to_string(index=False, float_format='%.3f'))
+    print(f'\nstartle commit: {impls.startle_commit()}')
     print(f'\nTables written to {paths.REPORTS_DIR.relative_to(paths.ROOT)}/', file=sys.stderr)
 
 

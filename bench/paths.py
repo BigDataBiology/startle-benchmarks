@@ -30,7 +30,9 @@ MANIFEST = DATA_DIR / 'manifest.tsv'
 SOURCES = DATA_DIR / 'sources.tsv'
 TOOL_SOURCES = DATA_DIR / 'tool_sources.tsv'
 
-STARTLE_BIN = ROOT / 'startle' / 'target' / 'release' / 'startle'
+# The startle repository, as a git submodule.
+STARTLE_DIR = ROOT / 'startle'
+STARTLE_BIN = STARTLE_DIR / 'target' / 'release' / 'startle'
 
 
 def external_genome_dir(genome_id: str) -> Path:
