@@ -42,6 +42,8 @@ status = "jug status --jugdir generated/bench.jugdata bench/jugfile.py"
 # Timing runs: separate jugfile and jugdir, run with a single worker only.
 time = { cmd = "jug execute --jugdir generated/timing.jugdata bench/jug_timing.py", depends-on = ["build"] }
 report = "python -m bench.report"
+# Score any startle binary outside Jug (a dev loop; see bench/quickscore.py).
+quickscore = "python -m bench.quickscore"
 test-py = "pytest bench/tests"
 test-rs = { cmd = "cargo test", cwd = "startle" }
 test = { depends-on = ["test-py", "test-rs"] }

@@ -66,6 +66,18 @@ def timing_output(impl: str, version: str, genome_id: str) -> Path:
     return GENERATED_DIR / 'timing' / _safe(impl) / _safe(version) / f'{_safe(genome_id)}.gff'
 
 
+def quickscore_output(label: str, genome_id: str, mode: str) -> Path:
+    """GFF output of a `bench.quickscore` run (outside Jug); `label` names the
+    binary and its arguments."""
+    return GENERATED_DIR / 'quickscore' / _safe(label) / f'{_safe(genome_id)}.{_safe(mode)}.gff'
+
+
+def quickscore_stop_list(genome_id: str, ref_version) -> Path:
+    """`bench.quickscore`'s own copy of the oracle-stop list, apart from the
+    Jug one so that it never races a running benchmark."""
+    return GENERATED_DIR / 'quickscore' / 'stops' / f'{_safe(genome_id)}.ref{ref_version}.tsv'
+
+
 REPORTS_DIR = GENERATED_DIR / 'reports'
 BENCH_JUGDIR = GENERATED_DIR / 'bench.jugdata'
 TIMING_JUGDIR = GENERATED_DIR / 'timing.jugdata'

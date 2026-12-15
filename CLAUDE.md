@@ -19,6 +19,7 @@ pixi run bench           # jug execute on bench/jugfile.py; start it again in ot
 pixi run status          # jug status
 pixi run report          # print tables, also written to generated/reports/
 pixi run time            # timing runs (bench/jug_timing.py): a SINGLE worker only
+pixi run quickscore BINARY [--model M] [--args '...'] [GENOME_ID ...]   # score any startle binary outside Jug (dev loop)
 pixi run test            # test-py (pytest bench/tests) and test-rs (cargo test in startle/)
 pixi run pytest bench/tests/test_evaluate.py::test_name   # a single test
 ```
@@ -34,7 +35,7 @@ CI (`.github/workflows/ci.yml`) runs only `pixi run test`.
   - `tool_sources.tsv` does the same for tool data, such as Balrog's model weights.
   Downloadable tables are pinned there, never copied into `data/`.
 - `external/` holds the downloads (`genomes/<id>/`, `tools/<tool>/`, `archives/`). The benchmark only reads it, and `pixi run fetch` re-creates it. A source URL of the form `<archive>.zip#<member>` names one file inside a zip, which is downloaded once into `archives/`.
-- `generated/` holds all benchmark output (Jug stores, gene calls, reports). The benchmark is the only thing that writes there, and `pixi run bench` re-creates it. Run outputs go to `runs/<mode>/<impl>/<version>/<genome>.gff`, named from every task argument so that parallel workers never collide.
+- `generated/` holds all benchmark output (Jug stores, gene calls, reports). Only the benchmark writes there, plus `bench/quickscore.py` in its own `generated/quickscore/`, and `pixi run bench` re-creates it. Run outputs go to `runs/<mode>/<impl>/<version>/<genome>.gff`, named from every task argument so that parallel workers never collide.
 - `external/` and `generated/` can each be a symlink to another disk.
 - Downloads are deliberately not Jug tasks. The jugfile reads inputs through `timed_path`, so a re-download invalidates downstream tasks.
 
@@ -45,6 +46,8 @@ CI (`.github/workflows/ci.yml`) runs only `pixi run test`.
    Startle variants run as their own tasks (`run_startle`, `run_startle_oracle`, and `time_startle` for timing), and the other tools as `run_impl`, `run_impl_oracle` and `time_impl`. The jugfiles go through `tasks.run_task`, `tasks.run_oracle_task` and `tasks.time_task`, which pick the task. This lets startle results be redone without touching the slow tools (Balrog takes ~10 min per genome): `pixi run jug invalidate --name 'run_startle*' --jugdir generated/bench.jugdata bench/jugfile.py`. Their evaluations and the summary follow as dependent tasks. Rebuilding the binary invalidates them anyway (its hash is the version); explicit invalidation is for anything else that changes their output.
 3. The `impls.COMPARE` pairs (prodigal vs pyrodigal) go through `compare_runs` as a sanity check.
 4. `summarize` collects everything, and `bench/report.py` reads the result.
+
+**Quick scoring** (`bench/quickscore.py`): runs any startle binary, such as a build in another worktree, with any arguments on the genomes, full and oracle mode, and prints the evaluator's main metrics per genome. Same evaluation code as the benchmark, but no Jug, no caching, no `impls.py` registration and single wall-clock times; it does not touch the benchmark's binary or Jug stores, so it can run alongside the benchmark. Use it to try a model variant before registering it; results for the record come from the benchmark.
 
 **Jug invalidation.** Jug hashes task arguments, not code, so versions are passed in as explicit arguments:
 - Each `Impl.version()` in `bench/impls.py`. Startle's version is a hash of its release binary, so rebuilding it invalidates startle's results. Conda packages use their package version.
