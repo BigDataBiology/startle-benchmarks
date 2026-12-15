@@ -324,6 +324,164 @@ the contribution of each feature.
   speed/memory comparison with Prodigal on large genomes and metagenomes.
 - Python bindings (PyO3/maturin) if useful for the benchmark or for users.
 
+## Downstream benchmark and `--fast` mode
+
+*Added 2026-12-15. Not scheduled yet. It can start any time after Phase 2,
+because the Phase 2 ORF enumeration is already a candidate fast mode.*
+
+### Motivation
+
+Many tools run Prodigal only to get proteins for a homology search, and on
+large inputs gene calling can be a large share of their runtime. SemiBin2 does
+not use Prodigal by default: it uses `--orf-finder fast-naive`
+(`SemiBin/naive_orffinder.py`). That finder takes, for every stop, the most
+upstream ATG/GTG/TTG and keeps ORFs over 90 bp. It searches all six frames,
+does no overlap resolution and keeps partial ORFs at contig edges. It produces
+many false positives, but the marker-HMM search filters them out, and it is
+much faster than `prodigal -p meta`.
+
+The question for each tool: **if we replace Prodigal with a fast gene caller,
+do the tool's results change, and how much end-to-end time do we save?**
+
+### What a downstream tool needs from a gene caller
+
+These needs differ from what the main benchmark scores:
+
+- **3′ recall matters most.** A missed gene is a lost hit, and nothing later in
+  the pipeline can recover it.
+- **Starts mostly do not matter.** An N-terminal extension or a short
+  truncation rarely changes a DIAMOND or HMM hit. The exceptions are tools that
+  score coverage of the reference protein (RGI reports the percentage of the
+  reference length covered).
+- **False positives cost time**, because every one is an extra query. They can
+  also add spurious hits, which is a bigger risk with permissive thresholds
+  (RGI's Loose hits).
+- **Some tools use the gene calls as features, not only as queries.** CheckM2
+  feeds genome-level statistics into its models (coding density, CDS count,
+  protein lengths; check the exact list). Extra ORFs move those features even
+  when no ORF gets a hit. CheckM1 also chose between tables 11 and 4 by
+  comparing coding density.
+
+So a fast mode should aim for high recall with a tolerable false-positive
+rate, not for start accuracy. The existing 3′ sensitivity and specificity give
+a cheap proxy before any downstream tool is run.
+
+### Tools
+
+| Tool | What it does with the genes | How to give it our calls | What could break |
+|---|---|---|---|
+| CheckM2 | DIAMOND vs a KO-annotated UniRef100 subset, plus genome features → ML models | `--genes` (protein input) | features computed from the gene calls; check what it computes without the genome |
+| GUNC | DIAMOND vs proGenomes/GTDB; per-gene taxonomy combined with contig membership → CSS | `--gene_calls` | gene→contig mapping comes from `<contig>_<n>` headers |
+| RGI | DIAMOND/BLAST vs CARD; Perfect/Strict/Loose; protein variant models (SNPs) | `--input_type protein` | spurious Loose hits; truncations lower % length of reference |
+| eggNOG-mapper | DIAMOND/MMseqs2 vs eggNOG, then orthology transfer | `--itype proteins` | spurious annotations; the search probably dominates runtime and false positives make it longer |
+
+Other candidates: CheckM1 and the GTDB-Tk `identify` step. Both run Prodigal
+and then HMMER on marker genes, which is closest to the SemiBin2 case.
+
+Before running anything, check for each tool: whether it calls the `prodigal`
+binary or pyrodigal, in which mode (`single` or `meta`), and how it handles
+translation tables.
+
+### Step 0: is gene calling the bottleneck?
+
+Run each tool with its defaults and record the time spent calling genes and
+the total time. If gene calling is 20% of the runtime, the best possible
+speedup is 1.25×. The share depends on the input, so measure it on one isolate
+genome, a batch of MAGs and a large metagenomic assembly. The ceiling decides
+how much effort a tool deserves, not whether it is included: an end-to-end
+speedup of 10% is worth having when it comes (nearly) for free, i.e. when the
+downstream results do not change. Speedups are always measured against
+pyrodigal (see below).
+
+### Gene callers compared
+
+- `pyrodigal` (single and meta), **the baseline** for both speed and
+  downstream results. It is already faster than Prodigal and gives identical
+  predictions (Phase 1), and some tools have switched to it, so a speedup over
+  the Prodigal binary alone does not count.
+- `prodigal`, for reference: it is what most tools run today.
+- `semibin-naive`: SemiBin2's `fast-naive`, run as is.
+- `startle-longest` (Phase 2) and the `startle --fast` variants below.
+- Possibly other fast finders (orfipy, FragGeneScanRs), if available on
+  bioconda.
+
+### `startle --fast`
+
+This is not a separate program. It is a configuration of the same pipeline
+that skips the expensive steps. Candidates, fastest first:
+
+1. **naive**: as SemiBin2, i.e. all six frames and no overlap resolution. This
+   is the Phase 2 ORF enumeration without the greedy step.
+2. **naive + overlap resolution**: the same as `startle-longest`.
+3. **naive + a cheap coding filter**: a fixed, pre-trained codon or hexamer
+   model, possibly binned by GC like Prodigal's meta models, with no
+   self-training. Its main job is to drop shadow-frame ORFs.
+4. **one round of self-training** instead of EM to convergence.
+
+Each candidate is registered as a `startle-fast-*` implementation. `--fast`
+becomes whichever candidates are on the Pareto front (downstream discrepancy
+against total time), possibly as levels (`--fast=1..3`).
+
+Output requirements this adds:
+
+- **protein FASTA with Prodigal-compatible headers**
+  (`>contig_N # start # end # strand # ...`), because several tools parse
+  them;
+- probably a **Prodigal-compatible CLI** (`-i -a -d -o -f -p -g -q`). Then a
+  `prodigal` wrapper placed first on `PATH` lets us run tools unmodified, which
+  also measures how the tool really behaves when used normally.
+
+### Datasets
+
+- **Isolate genomes:** the existing panel, plus pathogen genomes with
+  well-characterised resistance genes for RGI.
+- **Simulated MAGs with known quality**, made as in the CheckM2 paper:
+  subsample complete genomes to set levels of completeness, add contigs from
+  other genomes for contamination, and fragment into contigs. The true values
+  are known, so CheckM2 and GUNC can be scored against truth.
+- **Real MAGs and assemblies**, e.g. from a SemiBin2 run on a public dataset.
+  There is no truth here, only comparison with the Prodigal-based output.
+- **One large metagenomic assembly**, to test eggNOG-mapper and RGI at scale.
+
+### Metrics
+
+There are two references. The output with pyrodigal gene calls tells us
+whether the results change; the truth, where we have it, tells us whether the change makes
+them worse. A fast caller can beat Prodigal where Prodigal misses genes.
+
+- **CheckM2:** change in completeness and contamination for each MAG, and the
+  number of MAGs that change quality class (HQ ≥90/<5, MQ ≥50/<10). The class
+  changes are the headline number.
+- **GUNC:** pass/fail flips; change in CSS and in contamination portion.
+- **RGI:** for each genome, the set of AROs at each criterion (Perfect, Strict
+  and Loose kept separate), with gains and losses; variant-model calls
+  separately.
+- **eggNOG-mapper:** for each gene, matched by 3′ end, whether the OG, KO and
+  COG assignments agree; Jaccard similarity of each genome's KO profile;
+  annotations on ORFs with no Prodigal counterpart, split into spurious ones
+  and genes Prodigal missed.
+- **Time:** gene calling, downstream and total time, plus peak RSS, all with a
+  fixed thread count.
+
+The report has one plot per tool: total time against discrepancy, with one
+point per gene caller.
+
+### Infrastructure
+
+- Each tool gets its own pixi environment (feature), because their
+  dependencies conflict.
+- Databases go in `external/dbs/<tool>/<version>/`. They are downloaded by an
+  explicit fetch step, and their versions are pinned and passed into Jug tasks
+  as arguments.
+- The downstream tasks get a separate jugfile (`bench/jug_downstream.py`) with
+  its own jugdir. These tasks take hours rather than seconds, and the
+  databases are tens of GB.
+- Gene-caller outputs come from the existing `run_impl` tasks, and the
+  downstream runs reuse `measure.py`.
+- Suggested order: CheckM2 and RGI first (small databases, and CheckM2 has the
+  most interesting failure mode), then GUNC, then eggNOG-mapper (largest
+  database, slowest).
+
 ## Complexity to handle, and when
 
 | Issue | Phase | Notes |
@@ -343,6 +501,8 @@ the contribution of each feature.
 | rRNA/tRNA regions producing false ORFs | 5 | measure first; masking is optional |
 | Metagenomic mode (no per-genome training) | 5 | |
 | Posteriors / confidence output | 6 | |
+| Protein FASTA with Prodigal-compatible headers | downstream | needed by CheckM2/GUNC/RGI/eggNOG-mapper |
+| Prodigal-compatible CLI (drop-in on `PATH`) | downstream | lets tools run unmodified |
 
 ## Open questions
 
@@ -354,3 +514,8 @@ the contribution of each feature.
 - Is GeneMarkS-2's licence compatible with including it in a published
   benchmark?
 - Output: GFF3 only, or also protein FASTA and per-gene score tables?
+  The downstream benchmark needs protein FASTA with Prodigal-compatible
+  headers; per-gene scores are still open.
+- Downstream: does each tool call the `prodigal` binary or pyrodigal, and
+  in which mode? What does CheckM2 compute from `--genes` input when it has
+  no nucleotide sequence (coding density needs the genome length)?
