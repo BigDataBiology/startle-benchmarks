@@ -7,7 +7,8 @@ contig-edge (partial) predictions and the exclusion rules.
 import pytest
 
 from bench import gff, reference, seqio
-from bench.evaluate import compare, evaluate, start_offset
+from bench.evaluate import (OVERLAP_MIN_BP, Intervals, classify_overlap, compare, error_breakdown,
+                            evaluate, gene_interval, predictions_by_stop, start_offset)
 from bench.reference import Reference
 
 # A toy contig, built so coordinates are easy to check by hand.
@@ -127,7 +128,8 @@ def test_wrong_start_upstream_on_plus_strand(ref):
     m = evaluate([cds('c1', 5, 22, '+')], ref)
     assert m['verified_stop_found'] == 1 and m['verified_start_correct'] == 0
     assert m['wrong_start_offsets_codons'] == [2]
-    assert m['verified_start_wrong_upstream'] == 1
+    assert m['verified_start_too_long'] == 1
+    assert m['verified_start_too_short'] == 0
 
 
 def test_wrong_start_on_minus_strand(ref):
@@ -160,6 +162,76 @@ def test_false_positive_and_excluded_predictions(ref):
     assert m['n_pred_on_excluded_ref'] == 1
     assert m['prec_3p'] == 0.5
     assert m['sens_3p'] == pytest.approx(1 / 3)
+
+
+def test_wrong_start_too_short_and_stop_missed(ref):
+    # '-' gene M predicted 1 codon short; '+' gene P not predicted at all.
+    m = evaluate([cds('c1', 31, 36, '-')], ref)
+    assert m['verified_start_too_short'] == 1 and m['verified_start_too_long'] == 0
+    assert m['verified_stop_missed'] == 1
+
+
+def test_classify_overlap():
+    assert classify_overlap('+', None, 0) == 'no_overlap'
+    assert classify_overlap('+', '+', OVERLAP_MIN_BP) == 'no_overlap'   # boundary overlap only
+    assert classify_overlap('+', '+', OVERLAP_MIN_BP + 1) == 'same_strand'
+    assert classify_overlap('+', '-', 500) == 'opposite_strand'
+
+
+def test_intervals_best_overlap():
+    iv = Intervals([('s', 100, 400, '+'), ('s', 350, 1000, '-'), ('s', 5000, 9000, '+')])
+    assert iv.best('s', 360, 420) == ('-', 61)          # 61 bp with the '-' gene beats 41 with '+'
+    assert iv.best('s', 1001, 4999) == (None, 0)
+    assert iv.best('s', 8000, 8100) == ('+', 101)       # found although it starts far to the left
+    assert iv.best('other', 1, 10) == (None, 0)
+
+
+def test_gene_interval_across_origin():
+    assert gene_interval('c', '+', 4, 26, {'c': 29}) == ('c', 26, 33, '+')
+    assert gene_interval('c', '-', 26, 4, {'c': 29}) == ('c', 26, 33, '-')
+    assert gene_interval('c', '-', 31, 39, {'c': 100}) == ('c', 31, 39, '-')
+
+
+def test_error_breakdown():
+    # Two long reference genes; prediction errors around them.
+    ref = Reference('toy', 11, {'s': 20000}, 0.5)
+    ref.genes = {('s', '+', 1000): 101,       # gene A, + strand, 101..1000
+                 ('s', '-', 3001): 3900,      # gene B, - strand, 3001..3900
+                 ('s', '+', 6000): 5101}      # gene C, + strand, 5101..6000
+    ref.excluded = {('s', '+', 12000): 'pseudo'}
+    preds = [
+        cds('s', 101, 1000, '+'),             # A: correct
+        cds('s', 3100, 3800, '+'),            # B missed; a '+' gene in its place
+        cds('s', 5000, 5200, '-'),            # C missed; overlaps C by 100 bp, opposite strand
+        cds('s', 8000, 8500, '+'),            # FP, nothing there
+        cds('s', 11000, 12000, '+'),          # on an excluded gene: not an FP
+        cds('s', 19900, 20000, '+', '01'),    # FP at the contig edge
+    ]
+    m = error_breakdown(predictions_by_stop(preds)[0], ref)
+    assert m['n_missed'] == 2
+    assert (m['missed_opposite_strand'], m['missed_same_strand'], m['missed_no_overlap']) == (2, 0, 0)
+    assert m['n_fp'] == 4
+    assert m['fp_opposite_strand'] == 2       # 3100..3800 (+) inside B (-); 5000..5200 (-) on C (+)
+    assert m['fp_no_overlap'] == 1
+    assert m['fp_edge_partial'] == 1
+    assert m['fp_same_strand'] == 0
+
+
+def test_error_breakdown_same_strand_and_boundary_overlap():
+    ref = Reference('toy', 11, {'s': 20000}, 0.5)
+    ref.genes = {('s', '+', 1000): 101}
+    # Same strand, other frame, mostly inside A: A is missed, the prediction is an FP.
+    m = error_breakdown(predictions_by_stop([cds('s', 202, 900, '+')])[0], ref)
+    assert m['missed_same_strand'] == 1 and m['fp_same_strand'] == 1
+    # A neighbour overlapping A's end by only 4 bp does not count as overlapping.
+    m = error_breakdown(predictions_by_stop([cds('s', 997, 1500, '+')])[0], ref)
+    assert m['missed_no_overlap'] == 1 and m['fp_no_overlap'] == 1
+
+
+def test_evaluate_includes_breakdown(ref):
+    m = evaluate([cds('c1', 11, 22, '+'), cds('c1', 60, 80, '+')], ref)
+    assert m['n_missed'] == 2 and m['n_fp'] == 1
+    assert m['n_missed'] == m['n_ref'] - m['ref_3p_tp']
 
 
 def test_prodigal_partial_flags():

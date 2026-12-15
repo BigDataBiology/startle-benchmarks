@@ -12,9 +12,34 @@ from . import paths
 METRIC_COLUMNS = [
     'genome_id', 'impl', 'n_pred', 'n_ref', 'sens_3p', 'prec_3p',
     'n_verified', 'verified_stop_found', 'start_acc',
-    'verified_start_wrong_upstream', 'verified_start_wrong_downstream',
+    'verified_start_too_long', 'verified_start_too_short',
     'median_wrong_offset_codons', 'wall_s', 'cpu_s', 'maxrss_kib',
 ]
+
+# Error breakdown. Missed reference genes and false positives are classified
+# by the gene overlapping them (by more than evaluate.OVERLAP_MIN_BP) on the
+# other side: nothing, a gene on the same strand (another frame), or a gene on
+# the opposite strand. False positives at contig edges are counted apart.
+ERROR_COLUMNS = {
+    'genome_id': 'genome',
+    'impl': 'impl',
+    'n_missed': 'missed',
+    'missed_no_overlap': 'm:none',
+    'missed_same_strand': 'm:same',
+    'missed_opposite_strand': 'm:opp',
+    'missed_median_len': 'm:len',
+    'n_fp': 'FP',
+    'fp_no_overlap': 'fp:none',
+    'fp_same_strand': 'fp:same',
+    'fp_opposite_strand': 'fp:opp',
+    'fp_edge_partial': 'fp:edge',
+    'fp_median_len': 'fp:len',
+    'verified_start_correct': 'st:ok',
+    'verified_start_too_long': 'st:long',
+    'verified_start_too_short': 'st:short',
+    'verified_start_partial': 'st:partial',
+    'verified_stop_missed': 'st:no_stop',
+}
 
 
 def _load(jugfile, jugdir, name):
@@ -55,6 +80,13 @@ def main():
 
     print('\n== Metrics (3\' vs reference annotation; starts vs verified set only)')
     print(metrics[METRIC_COLUMNS].to_string(index=False, float_format='%.3f'))
+
+    print('\n== Errors: missed reference genes (m) and false positives (fp), by what overlaps them')
+    print('   (none / same strand / opposite strand / contig edge; len = median bp);')
+    print('   verified starts (st): correct, too long, too short, partial, stop not predicted')
+    errors = metrics[[c for c in ERROR_COLUMNS if c in metrics]]
+    errors = errors[errors['impl'].map(lambda i: not i.endswith('-stub'))] if 'impl' in errors else errors
+    print(errors.rename(columns=ERROR_COLUMNS).to_string(index=False, float_format='%.0f'))
 
     if len(comparisons):
         print('\n== Agreement between implementations')
