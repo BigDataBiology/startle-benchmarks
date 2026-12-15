@@ -60,3 +60,10 @@ To move to the latest startle `main` without editing it:
 
 Both `external/` and `generated/` can be deleted at any time, or replaced by
 symlinks to another disk.
+
+## License
+
+The code in this repository is MIT licensed; see `LICENSE`. That does not
+cover the genomes, annotations and verified-start tables the benchmark
+downloads: they keep their sources' terms (listed in `data/sources.tsv`), and
+are fetched from those sources, never redistributed here.
