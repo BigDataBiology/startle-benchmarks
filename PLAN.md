@@ -511,14 +511,16 @@ panels have no gene-level truth. They are for:
   **D-LR** is the same for long-read MAGs; expect far fewer than 10,000.
 - **E. Whole metagenomic assemblies**, unbinned contigs included: a few dozen
   Illumina assemblies from SPIRE across habitats, and a matching number of
-  HiFi and ONT assemblies. This is the input of `-p meta` and of RGI and
+  HiFi, ONT and polished ONT assemblies. This is the input of `-p meta` and of RGI and
   eggNOG-mapper runs on assemblies. The unbinned fraction holds the phages,
   plasmids, eukaryotic contigs and short contigs that MAGs filter out.
   Include **mock communities sequenced with all three technologies**
   (e.g. ZymoBIOMICS standards, which have public Illumina, HiFi and ONT
   data): their member genomes are known, so the calls on the reference
   genomes serve as truth, and the same community compares the technologies
-  directly.
+  directly. For these we assemble the ONT reads ourselves and polish them in
+  steps (raw, long-read polished, short-read polished), so every polishing
+  level is scored against the same truth.
 - **F. Fragmented complete genomes**, made from panels A and B by cutting
   each genome at contig lengths drawn from real MAGs (panel C for Illumina,
   C-LR for long reads; kept separate, since the length distributions differ
@@ -547,13 +549,29 @@ sees both:
   ONT assemblies keep homopolymer indels. Each one is a frameshift that
   breaks a gene into a truncated call plus a spurious fragment, or makes it
   look like a pseudogene. HiFi assemblies have far fewer such errors.
+- **ONT is split by polishing**, since polishing changes exactly the error
+  that matters to a gene caller:
+  - raw ONT: the assembler's output (e.g. metaFlye) with no polishing step;
+  - ONT polished with long reads only (e.g. Medaka);
+  - ONT polished with short reads (e.g. Polypolish, Pypolca), alone or after
+    long-read polishing.
+
+  Hybrid assemblies (built from both read types) are their own class.
+  Polishing status is often missing from public metadata, so classify what
+  can be told from the study and mark the rest unknown rather than guess.
+- **Paired comparison:** where the raw and polished versions of the same
+  assembly exist (published, or made by us from public reads), score them
+  against each other. The sequence is the same apart from the corrected
+  errors, so any change in the calls is due to polishing. This isolates the
+  frameshift effect better than comparing unrelated assemblies.
 - What to measure: gene counts and length distributions against those on
   the same species from the other technology (truncation shows up as an
   excess of short genes), agreement with pyrodigal, and, on the mock
   communities, error rates against the reference genomes.
-- Record technology in detail: Illumina, PacBio HiFi, ONT (with chemistry
-  and basecaller version when available; R9 against R10 matters), or hybrid.
-  The assembler is recorded too.
+- Record technology in detail: Illumina, PacBio HiFi, ONT raw, ONT
+  long-read polished, ONT short-read polished, or hybrid; for ONT also
+  chemistry and basecaller version when available (R9 against R10 matters).
+  The assembler and polishers are recorded too.
 
 ### Stratification
 
