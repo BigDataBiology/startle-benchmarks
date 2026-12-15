@@ -166,8 +166,7 @@ All five verified genomes are in, not only E. coli. Results: `prodigal` and
 accuracy on verified genes: E. coli 97.7%, *M. tuberculosis* 89.0%,
 *R. denitrificans* 95.1%, *H. salinarum* 97.2%, *N. pharaonis* 98.4%.
 `startle-stub` (no genes) runs through the same pipeline. Not yet done: a
-timing run (`pixi run time`); stratified (rather than per-genome) tables, which
-are only useful once there are more genomes.
+timing run (`pixi run time`). Stratified tables came later (see Phase 4).
 
 Original plan:
 
@@ -195,7 +194,12 @@ benchmark work each one needs:
   verified and silver starts are scored. Oracle mode runs only on genomes
   with a verified or silver set, for implementations with `oracle_stops`.
 - **Phase 3:** one implementation per feature added, for the ablation table.
-- **Phase 4:** tables stratified by GC and initiation class.
+- **Phase 4:** tables stratified by GC and initiation class. *The report
+  has them since 2026-12-15:* full-mode metrics pooled (summed counts, not
+  mean rates) by GC bin (<40%, 40–55%, ≥55%; `report.GC_BIN_EDGES`),
+  initiation class and translation table, one row per stratum and
+  implementation; verified and silver starts pool only over genomes that have
+  the set. Not yet seen on real output.
 - **Phase 5:** Datasets items 3–6 below.
 - **Phase 6:** a calibration metric (reliability curve, Brier score) once
   startle outputs posteriors.

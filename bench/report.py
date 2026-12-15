@@ -65,6 +65,62 @@ ERROR_COLUMNS = {
 }
 
 
+# Stratified tables: genomes grouped by GC content, initiation class and
+# translation table. Metrics are pooled over the genomes of a stratum (summed
+# counts, not a mean of per-genome rates), so large genomes weigh more.
+GC_BIN_EDGES = (0.40, 0.55)
+STRATA = {
+    'gc_bin': 'GC content',
+    'initiation_class': 'initiation class',
+    'translation_table': 'translation table',
+}
+
+
+def gc_bin(gc: float) -> str:
+    lo, hi = GC_BIN_EDGES
+    if gc < lo:
+        return f'low (<{lo:.0%})'
+    if gc < hi:
+        return f'mid ({lo:.0%}-{hi:.0%})'
+    return f'high (>={hi:.0%})'
+
+
+def _ratio(num, den):
+    return num / den if den else float('nan')
+
+
+def stratify(genomes: pd.DataFrame, metrics: pd.DataFrame, by: str) -> pd.DataFrame:
+    """Pool full-mode metrics by `by` (a column of `genomes`, or 'gc_bin').
+
+    One row per (stratum, impl). 3' sensitivity and precision pool over every
+    genome the implementation ran on; verified and silver start accuracy pool
+    over the genomes that have such a set (`*_genomes` counts them).
+    """
+    g = genomes[['genome_id', 'gc', 'initiation_class', 'translation_table']].copy()
+    g['gc_bin'] = g['gc'].map(gc_bin)
+    m = metrics.merge(g[['genome_id', by]], on='genome_id', how='left')
+    # Distinct predicted stops not on an excluded reference gene: the
+    # denominator of prec_3p (evaluate.evaluate).
+    m['pred_scored'] = m['n_pred'] - m['n_pred_duplicate_stop'] - m['n_pred_on_excluded_ref']
+    rows = []
+    for (stratum, impl), d in m.groupby([by, 'impl'], sort=True):
+        row = {by: stratum, 'impl': impl, 'genomes': d['genome_id'].nunique(),
+               'n_ref': int(d['n_ref'].sum()),
+               'sens_3p': _ratio(d['ref_3p_tp'].sum(), d['n_ref'].sum()),
+               'prec_3p': _ratio(d['ref_3p_tp'].sum(), d['pred_scored'].sum())}
+        for prefix, acc in (('verified', 'start_acc'), ('silver', 'silver_start_acc')):
+            n = f'n_{prefix}'
+            if n not in d:
+                continue
+            s = d[d[n].fillna(0) > 0]
+            row[f'{prefix}_genomes'] = s['genome_id'].nunique()
+            row[n] = int(s[n].sum())
+            row[f'{prefix}_stop_found'] = int(s[f'{prefix}_stop_found'].sum())
+            row[acc] = _ratio(s[f'{prefix}_start_correct'].sum(), s[f'{prefix}_stop_found'].sum())
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def _load(jugfile, jugdir, name):
     if not jugdir.exists():
         return None
@@ -119,6 +175,12 @@ def main():
     errors = metrics[[c for c in ERROR_COLUMNS if c in metrics]]
     errors = errors[errors['impl'].map(lambda i: not i.endswith('-stub'))] if 'impl' in errors else errors
     print(errors.rename(columns=ERROR_COLUMNS).to_string(index=False, float_format='%.0f'))
+
+    for by, label in STRATA.items():
+        table = stratify(genomes, metrics, by)
+        table.to_csv(paths.REPORTS_DIR / f'stratified_{by}.tsv', sep='\t', index=False)
+        print(f'\n== Pooled by {label} (counts summed over genomes; starts vs verified / silver sets)')
+        print(table.to_string(index=False, float_format='%.3f'))
 
     if len(oracle):
         print('\n== Oracle-stop mode: stops of all reference, verified and silver genes given; starts only')
