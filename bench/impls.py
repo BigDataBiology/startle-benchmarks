@@ -136,9 +136,10 @@ IMPLS = {impl.name: impl for impl in [
     Impl('pyrodigal', _pyrodigal_argv, _pyrodigal_version),
     # Runs in the `balrog` pixi environment, through bench/balrog_run.py.
     Impl('balrog', _balrog_argv, _balrog_version, tables=frozenset({11, 4})),
-    # Phase 0 stub: writes no genes. Checks the plumbing end to end; replaced
-    # by real variants in Phase 2.
-    Impl('startle-stub', _startle_argv([]), _startle_version, oracle_stops=True),
+    # Phase 2 baselines: most upstream start / most upstream ATG per ORF,
+    # overlaps resolved greedily by length. No oracle-stop mode yet.
+    Impl('startle-longest', _startle_argv(['--model', 'longest']), _startle_version),
+    Impl('startle-atg', _startle_argv(['--model', 'atg']), _startle_version),
 ]}
 
 
@@ -150,7 +151,7 @@ def get(name: str) -> Impl:
 
 
 # Implementations run by the benchmark (jugfile.py and jug_timing.py).
-BENCHMARKED = ['prodigal', 'pyrodigal', 'balrog', 'startle-stub']
+BENCHMARKED = ['prodigal', 'pyrodigal', 'balrog', 'startle-longest', 'startle-atg']
 
 # Pairs whose predictions should agree; reported as a sanity check.
 COMPARE = [('prodigal', 'pyrodigal')]
