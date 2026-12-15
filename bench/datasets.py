@@ -47,7 +47,7 @@ ROLE_FILES = {
     'silver': 'silver.gff',        # computationally inferred starts (StartLink+); reported separately
 }
 
-USER_AGENT = 'orf-bench/0.1 (gene-caller benchmark)'
+USER_AGENT = 'startle-benchmarks/0.1 (gene-caller benchmark)'
 
 
 @dataclass(frozen=True)
