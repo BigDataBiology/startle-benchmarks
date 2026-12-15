@@ -419,7 +419,7 @@ score agreement with Prodigal, not correctness (the same reason as Principle 4).
 
 ### Datasets
 
-- **E. coli first:** about 500 dereplicated complete RefSeq genomes. Anchor
+- **E. coli first:** the E. coli set of scale panel A (below). Anchor
   the orthologs of the 769 verified genes by their 3′ end, compute benchmarks
   1 and 2, and calibrate the bronze constraints against EcoGene (and the
   Ribo-seq consensus, once it exists).
@@ -428,8 +428,8 @@ score agreement with Prodigal, not correctness (the same reason as Principle 4).
   experimental start set and StartLink+ is the only stand-in. Other
   well-sampled candidates: *Klebsiella*, *P. aeruginosa*, *Campylobacter*,
   *Streptococcus*.
-- The genome lists are too long for `sources.tsv` and need their own pinned
-  table (accession, URL, SHA-256) in `data/`.
+- The genome lists are too long for `sources.tsv`. They are pinned like the
+  scale panels (below).
 
 ### Related work
 
@@ -452,6 +452,98 @@ None of these are benchmarks; they correct or harmonise annotations.
 - No benchmark found (quick search) that uses within-species polymorphism
   (indels, stops, start loss, SNP codon position) to score starts:
   benchmark 2 looks new.
+
+## Scale panels (thousands of genomes and MAGs)
+
+*Added 2026-12-16. Not scheduled yet.*
+
+### Why
+
+The curated panel (Datasets above) has 13 genomes: enough to score starts,
+too few to see how a caller behaves on what users actually give it. The scale
+panels have no gene-level truth. They are for:
+
+- **agreement with pyrodigal**, the baseline that matters in practice: 3′
+  agreement (Jaccard over 3′ keys), start agreement on shared 3′ ends, gene
+  counts and coding density. Disagreements are sampled and adjudicated with
+  the population evidence (above) or homology to Swiss-Prot;
+- **time and memory at scale**: throughput per Mb across genome sizes, GC
+  and fragmentation, not a median over 13 genomes;
+- **robustness**: every input runs to completion. Thousands of real inputs
+  find the edge cases (tiny contigs, runs of N, unusual codes) that a curated
+  panel does not;
+- **the downstream benchmark** (CheckM2, GUNC, RGI, eggNOG-mapper), whose
+  datasets these panels replace or extend;
+- **the population benchmarks** (panel A).
+
+### Panels
+
+- **A. Deep single-species sets:** 1,000 dereplicated genomes each, complete
+  assemblies where there are enough. Chosen to span GC and initiation class,
+  and to overlap the verified and silver genomes where possible:
+  - A1 *E. coli* (SD, 51% GC; verified starts);
+  - A2 *B. subtilis* (strong SD, 43% GC);
+  - A3 *B. fragilis* (non-SD; silver starts; the gap with no experimental
+    set);
+  - A4 *P. aeruginosa* (66% GC);
+  - A5 *Campylobacter jejuni* (30% GC);
+  - candidates: *M. tuberculosis* (leaderless, high GC, verified starts, but
+    too clonal for the population benchmarks), *S. aureus* (low GC; in the
+    curated panel), *K. pneumoniae*, *Prochlorococcus* (cyanobacterium, weak
+    SD; several species, so count it as a genus set).
+
+  Archaea are missing: no archaeal species has 1,000 good genomes.
+- **B. 1,000 species-representative genomes** from proGenomes3 (or GTDB
+  representatives). Sample **stratified** by phylum and GC bin, not
+  uniformly: a uniform sample is mostly Pseudomonadota and Bacillota. Force
+  in archaea and the table-4 clades (Mycoplasmatota). GTDB representatives
+  include MAG-derived species, which reach CPR and DPANN; proGenomes is
+  mostly isolates.
+- **C. 10,000 random MAGs from SPIRE.** The distribution users actually see:
+  dominated by common species, habitats and quality levels as they occur.
+- **D. 10,000 SPIRE MAGs, at most 1 per species** (SPIRE's species-level
+  clusters). Diversity instead of abundance. C against D separates "how well
+  does it do on typical data" from "how well does it do across the tree".
+- **E. Whole metagenomic assemblies**, a few dozen from SPIRE across
+  habitats, unbinned contigs included. This is the input of `-p meta` and of
+  RGI and eggNOG-mapper runs on assemblies. The unbinned fraction holds the
+  phages, plasmids, eukaryotic contigs and short contigs that MAGs filter
+  out.
+- **F. Fragmented complete genomes**, made from panels A and B by cutting
+  each genome at contig lengths drawn from the real SPIRE MAGs of panel C.
+  The complete genome's calls are the reference, so this measures exactly
+  what fragmentation does (genes lost or truncated at contig edges, spurious
+  calls on short contigs). The downstream benchmark's simulated MAGs are made
+  the same way, adding contamination.
+- **G. Mobile elements and unusual codes** (smaller, later):
+  - phage genomes (INPHARED) and plasmids (PLSDB): callers are run on them
+    as part of assemblies, and phages include stop-codon-recoded lineages
+    (crAss-like);
+  - MAGs with alternative codes: table 25 (Gracilibacteria / SR1), and the
+    other recoded lineages, also as a test of code detection if startle ever
+    does it.
+
+### Stratification
+
+Every scale-panel metric is stratified by GC bin, genome size, and, for MAGs,
+by quality (CheckM2 completeness and contamination; HQ / MQ) and
+fragmentation (N50, contig count). SPIRE MAGs are also stratified by habitat.
+
+### Practicalities
+
+- **Pinning:** each panel is a TSV in `data/` (accession, URL, SHA-256,
+  stratum), written once by a sampling script with a fixed seed and then
+  committed: the list is the curated data, the script is its provenance.
+  `fetch` reads these lists like `sources.tsv`. The downloads are tens of GB,
+  so `external/` on another disk becomes the normal case.
+- **Cost:** Prodigal and startle on 10,000 MAGs is a few CPU-days at most,
+  fine with Jug. Balrog at ~10 min per genome is not: run it on a fixed
+  subsample (e.g. 200 per panel) only.
+- **Separate jugfile and jugdir**, as for the downstream tasks, so the scale
+  runs never slow down the main benchmark's `jug status`.
+- **Licences:** check redistribution terms for SPIRE and proGenomes before
+  publishing any per-genome outputs; the accession lists can always be
+  shared.
 
 ## Complexity to handle, and when
 
