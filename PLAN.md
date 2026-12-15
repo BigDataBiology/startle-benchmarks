@@ -112,7 +112,7 @@ Initial implementations:
 | `pyrodigal` | pyrodigal CLI | should match `prodigal`; a sanity check |
 | `startle-*` | Rust variants, selected by flag | one entry per model variant |
 | `genemarks2` | GeneMarkS-2 | later; licence, manual install |
-| `balrog` | Balrog | later; check bioconda availability |
+| `balrog` | Balrog 0.5.1 (bioconda) | own pixi env (PyTorch, MMseqs2); pinned models in `external/tools/`; run single-threaded via `bench/balrog_run.py`; tables 11 and 4 |
 
 ## Benchmark framework
 

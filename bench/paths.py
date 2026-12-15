@@ -28,12 +28,18 @@ GENERATED_DIR = ROOT / 'generated'
 
 MANIFEST = DATA_DIR / 'manifest.tsv'
 SOURCES = DATA_DIR / 'sources.tsv'
+TOOL_SOURCES = DATA_DIR / 'tool_sources.tsv'
 
 STARTLE_BIN = ROOT / 'startle' / 'target' / 'release' / 'startle'
 
 
 def external_genome_dir(genome_id: str) -> Path:
     return EXTERNAL_DIR / 'genomes' / genome_id
+
+
+def external_tool_dir(tool: str) -> Path:
+    """Downloaded data a gene caller needs (e.g. model weights); see TOOL_SOURCES."""
+    return EXTERNAL_DIR / 'tools' / tool
 
 
 def _safe(s: str) -> str:

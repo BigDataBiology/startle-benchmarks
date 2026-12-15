@@ -4,6 +4,10 @@
 genome, the URL and SHA-256 of every file to download. ``fetch`` downloads
 them into ``external/genomes/<genome_id>/`` and verifies the checksums.
 
+``data/tool_sources.tsv`` does the same for data that gene callers need
+(e.g. Balrog's model weights): each entry is a ``.zip`` archive, unpacked into
+``external/tools/<tool>/`` (its single top-level directory renamed ``repo``).
+
 Downloading is deliberately *not* a Jug task: ``external/`` is a cache of
 outside data, filled by an explicit step (``pixi run fetch``), and the Jug
 graph only reads it (through ``timed_path``, so a re-download invalidates
@@ -25,6 +29,7 @@ import os
 import shutil
 import sys
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -182,6 +187,75 @@ def fetch_source(src: Source, force: bool = False) -> Path:
     return dest
 
 
+@dataclass(frozen=True)
+class ToolSource:
+    tool: str
+    url: str
+    sha256: str
+    provenance: str
+
+
+def load_tool_sources(path: Path = paths.TOOL_SOURCES) -> list[ToolSource]:
+    out = [ToolSource(r['tool'], r['url'], r['sha256'].strip(), r.get('provenance', ''))
+           for r in _read_tsv(path)]
+    for s in out:
+        if not s.url.endswith('.zip'):
+            raise ValueError(f'{s.tool}: only .zip tool sources are supported ({s.url})')
+    return out
+
+
+def tool_source(tool: str) -> ToolSource:
+    for s in load_tool_sources():
+        if s.tool == tool:
+            return s
+    raise KeyError(f'No tool source {tool!r} in {paths.TOOL_SOURCES}')
+
+
+def tool_repo(tool: str) -> Path:
+    """Unpacked archive of a tool source, in external/; exits if not fetched."""
+    src = tool_source(tool)
+    repo = paths.external_tool_dir(tool) / 'repo'
+    stamp = paths.external_tool_dir(tool) / 'repo.sha256'
+    if not repo.is_dir() or not stamp.exists() or stamp.read_text().split()[0] != src.sha256:
+        sys.exit(f'{repo.relative_to(paths.ROOT)} missing or stale: run `pixi run fetch`')
+    return repo
+
+
+def fetch_tool(src: ToolSource, force: bool = False) -> Path:
+    d = paths.external_tool_dir(src.tool)
+    repo = d / 'repo'
+    stamp = d / 'repo.sha256'
+    if repo.is_dir() and not force and stamp.exists() and stamp.read_text().split()[0] == src.sha256:
+        return repo
+    d.mkdir(parents=True, exist_ok=True)
+    raw = d / 'download.zip'
+    print(f'Downloading tool data {src.tool} from {src.url}', file=sys.stderr)
+    _download(src.url, raw)
+    digest = _sha256(raw)
+    if not src.sha256:
+        print(f'  WARNING: no checksum in {paths.TOOL_SOURCES.name}; got sha256 {digest} (add it to pin the file)',
+              file=sys.stderr)
+    elif digest != src.sha256:
+        raw.unlink()
+        raise RuntimeError(f'Checksum mismatch for {src.url}: expected {src.sha256}, got {digest}')
+    tmp = d / 'unpack.tmp'
+    shutil.rmtree(tmp, ignore_errors=True)
+    with zipfile.ZipFile(raw) as z:
+        tops = {n.split('/', 1)[0] for n in z.namelist()}
+        if len(tops) != 1:
+            raise RuntimeError(f'{src.url}: expected one top-level directory, got {sorted(tops)}')
+        for n in z.namelist():   # refuse absolute paths and '..'
+            if n.startswith('/') or '..' in Path(n).parts:
+                raise RuntimeError(f'{src.url}: unsafe path in archive: {n!r}')
+        z.extractall(tmp)
+    shutil.rmtree(repo, ignore_errors=True)
+    os.replace(tmp / tops.pop(), repo)
+    tmp.rmdir()
+    raw.unlink()
+    stamp.write_text(f'{digest}\t{src.url}\tretrieved {datetime.date.today().isoformat()}\n')
+    return repo
+
+
 def fetch(genome_ids: list[str] | None = None, force: bool = False) -> None:
     sources = load_sources()
     known = {g.genome_id for g in load_manifest()}
@@ -196,6 +270,12 @@ def fetch(genome_ids: list[str] | None = None, force: bool = False) -> None:
     for s in sources:
         fetch_source(s, force=force)
     print(f'{len(sources)} files present and verified in {paths.EXTERNAL_DIR}', file=sys.stderr)
+    if not genome_ids:
+        tools = load_tool_sources()
+        for t in tools:
+            fetch_tool(t, force=force)
+        print(f'{len(tools)} tool archives present and verified in {paths.EXTERNAL_DIR / "tools"}',
+              file=sys.stderr)
 
 
 def check() -> bool:
@@ -215,6 +295,17 @@ def check() -> bool:
             ok = False
         else:
             print(f'ok        {p.relative_to(paths.ROOT)}')
+    for t in load_tool_sources():
+        repo = paths.external_tool_dir(t.tool) / 'repo'
+        stamp = repo.with_name('repo.sha256')
+        if not repo.is_dir():
+            print(f'MISSING   {repo.relative_to(paths.ROOT)}')
+            ok = False
+        elif not stamp.exists() or stamp.read_text().split()[0] != t.sha256:
+            print(f'STALE     {repo.relative_to(paths.ROOT)} (source changed; re-fetch)')
+            ok = False
+        else:   # unpacked archives are not re-hashed
+            print(f'ok        {repo.relative_to(paths.ROOT)}')
     return ok
 
 

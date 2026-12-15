@@ -1,0 +1,2 @@
+tool	url	sha256	provenance
+balrog_models	https://github.com/Markusjsommer/balrog_models/archive/34d46832e56ee81baec1a36b95ebe454bf874aca.zip	0d79a7dde4f8778d0f832b8bbe45e1afc812253d5fcc17878bd2f94ccdd96507	Balrog torch.hub models (geneTCN, tisTCN), commit 34d4683 (main on 2026-12-15); MIT

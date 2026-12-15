@@ -15,12 +15,15 @@ results.
 import functools
 import hashlib
 import importlib.metadata
+import json
 import re
 import subprocess
+import sys
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Callable
 
-from . import paths
+from . import datasets, paths
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,44 @@ def _pyrodigal_argv(genome, table, out, stops=None):
     return ['pyrodigal', '-i', genome, '-o', out, '-f', 'gff', '-g', str(table), '-p', 'single', '-j', '1']
 
 
+@functools.cache
+def _pixi_env_prefix(env: str) -> str:
+    p = subprocess.run(['pixi', 'info', '--json', '--manifest-path', str(paths.ROOT / 'pixi.toml')],
+                       capture_output=True, text=True, check=True)
+    for e in json.loads(p.stdout)['environments_info']:
+        if e['name'] == env:
+            prefix = e['prefix']
+            if not (Path(prefix) / 'conda-meta').is_dir():
+                raise RuntimeError(f'pixi environment {env!r} is not installed; run `pixi install -e {env}`')
+            return prefix
+    raise RuntimeError(f'No pixi environment {env!r}')
+
+
+def _conda_version(prefix: str, package: str) -> str:
+    metas = list(Path(prefix, 'conda-meta').glob(f'{package}-[0-9]*.json'))
+    if len(metas) != 1:
+        raise RuntimeError(f'Cannot find package {package!r} in {prefix}')
+    return json.loads(metas[0].read_text())['version']
+
+
+@functools.cache
+def _balrog_version() -> str:
+    """Balrog, its model weights and the packages that can change its output."""
+    prefix = _pixi_env_prefix('balrog')
+    v = {pkg: _conda_version(prefix, pkg) for pkg in ('balrog', 'mmseqs2', 'pytorch', 'numpy')}
+    models = datasets.tool_source('balrog_models').sha256[:8]
+    return f'{v["balrog"]}+models.{models}+mmseqs2.{v["mmseqs2"]}+torch.{v["pytorch"]}+numpy.{v["numpy"]}'
+
+
+def _balrog_argv(genome, table, out, stops=None):
+    if stops is not None:
+        raise ValueError('balrog does not support oracle-stop mode')
+    return [sys.executable, '-m', 'bench.balrog_run',
+            '--prefix', _pixi_env_prefix('balrog'),
+            '--models', str(datasets.tool_repo('balrog_models')),
+            genome, str(table), out]
+
+
 def _startle_version() -> str:
     """Hash of the binary: rebuilding startle invalidates its results."""
     b = paths.STARTLE_BIN
@@ -80,6 +121,8 @@ def _startle_argv(variant_args):
 IMPLS = {impl.name: impl for impl in [
     Impl('prodigal', _prodigal_argv, _prodigal_version),
     Impl('pyrodigal', _pyrodigal_argv, _pyrodigal_version),
+    # Runs in the `balrog` pixi environment, through bench/balrog_run.py.
+    Impl('balrog', _balrog_argv, _balrog_version, tables=frozenset({11, 4})),
     # Phase 0 stub: writes no genes. Checks the plumbing end to end; replaced
     # by real variants in Phase 2.
     Impl('startle-stub', _startle_argv([]), _startle_version, oracle_stops=True),
@@ -94,7 +137,7 @@ def get(name: str) -> Impl:
 
 
 # Implementations run by the benchmark (jugfile.py and jug_timing.py).
-BENCHMARKED = ['prodigal', 'pyrodigal', 'startle-stub']
+BENCHMARKED = ['prodigal', 'pyrodigal', 'balrog', 'startle-stub']
 
 # Pairs whose predictions should agree; reported as a sanity check.
 COMPARE = [('prodigal', 'pyrodigal')]

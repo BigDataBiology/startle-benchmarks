@@ -1,3 +1,5 @@
+import pytest
+
 from bench import datasets, impls, paths
 
 
@@ -24,3 +26,43 @@ def test_impl_registry():
         impls.get(name)
     for a, b in impls.COMPARE:
         assert a in impls.BENCHMARKED and b in impls.BENCHMARKED
+
+
+def _zip(path, files):
+    import zipfile
+    with zipfile.ZipFile(path, 'w') as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+
+
+def test_fetch_tool_unpacks_and_pins(tmp_path, monkeypatch):
+    import hashlib
+    archive = tmp_path / 'm.zip'
+    _zip(archive, {'models-abc/hubconf.py': 'x = 1\n', 'models-abc/weights/w.pt': 'w'})
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    monkeypatch.setattr(datasets.paths, 'EXTERNAL_DIR', tmp_path / 'external')
+    monkeypatch.setattr(datasets, '_download', lambda url, dest: dest.write_bytes(archive.read_bytes()))
+    src = datasets.ToolSource('m', 'https://example.org/m.zip', digest, 'test')
+    repo = datasets.fetch_tool(src)
+    assert repo == tmp_path / 'external' / 'tools' / 'm' / 'repo'
+    assert (repo / 'hubconf.py').read_text() == 'x = 1\n'
+    assert (repo / 'weights' / 'w.pt').exists()
+    assert not (repo.parent / 'download.zip').exists()
+    # Present and pinned: not downloaded again.
+    monkeypatch.setattr(datasets, '_download', lambda url, dest: pytest.fail('re-downloaded'))
+    assert datasets.fetch_tool(src) == repo
+
+
+def test_fetch_tool_rejects_bad_checksum(tmp_path, monkeypatch):
+    archive = tmp_path / 'm.zip'
+    _zip(archive, {'top/a': 'a'})
+    monkeypatch.setattr(datasets.paths, 'EXTERNAL_DIR', tmp_path / 'external')
+    monkeypatch.setattr(datasets, '_download', lambda url, dest: dest.write_bytes(archive.read_bytes()))
+    with pytest.raises(RuntimeError, match='Checksum mismatch'):
+        datasets.fetch_tool(datasets.ToolSource('m', 'https://example.org/m.zip', '0' * 64, 'test'))
+    assert not (tmp_path / 'external' / 'tools' / 'm' / 'repo').exists()
+
+
+def test_tool_sources_are_pinned():
+    for s in datasets.load_tool_sources():
+        assert len(s.sha256) == 64, s.tool

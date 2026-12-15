@@ -17,6 +17,20 @@ pandas = ">=2.2"
 pytest = ">=8"
 rust = ">=1.85"
 
+# Balrog runs its network through `python` (with PyTorch) and `mmseqs` found on
+# PATH. Kept in its own environment so the default one does not carry PyTorch;
+# bench/impls.py calls it there.
+[feature.balrog.dependencies]
+balrog = ">=0.5.1,<0.6"
+mmseqs2 = ">=20.ae60e,<21"
+python = "3.12.*"
+pytorch-cpu = "*"
+# NumPy >= 2.4 rejects float() of a 1-element array, which Balrog's scripts do.
+numpy = "<2.4"
+
+[environments]
+balrog = { features = ["balrog"], no-default-feature = true }
+
 [tasks]
 build = { cmd = "cargo build --release", cwd = "startle" }
 # Downloads go to external/ (re-downloadable; safe to delete).
