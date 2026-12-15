@@ -193,7 +193,8 @@ benchmark work each one needs:
   verified ones, so that a self-training model sees every real gene; only the
   verified and silver starts are scored. Oracle mode runs only on genomes
   with a verified or silver set, for implementations with `oracle_stops`.
-- **Phase 3:** one implementation per feature added, for the ablation table.
+- **Phase 3:** one implementation per feature added, for the ablation table
+  (so far `startle-coding` and `startle-coding-start`).
 - **Phase 4:** tables stratified by GC and initiation class. *The report
   has them since 2026-12-15:* full-mode metrics pooled (summed counts, not
   mean rates) by GC bin (<40%, 40–55%, ≥55%; `report.GC_BIN_EDGES`),

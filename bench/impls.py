@@ -141,6 +141,8 @@ IMPLS = {impl.name: impl for impl in [
     # rule alone, one gene per given stop).
     Impl('startle-longest', _startle_argv(['--model', 'longest']), _startle_version, oracle_stops=True),
     Impl('startle-atg', _startle_argv(['--model', 'atg']), _startle_version, oracle_stops=True),
+    Impl('startle-coding', _startle_argv(['--model', 'coding']), _startle_version, oracle_stops=True),
+    Impl('startle-coding-start', _startle_argv(['--model', 'coding-start']), _startle_version, oracle_stops=True),
 ]}
 
 
@@ -158,7 +160,8 @@ def get(name: str) -> Impl:
 
 
 # Implementations run by the benchmark (jugfile.py and jug_timing.py).
-BENCHMARKED = ['prodigal', 'pyrodigal', 'balrog', 'startle-longest', 'startle-atg']
+BENCHMARKED = ['prodigal', 'pyrodigal', 'balrog', 'startle-longest', 'startle-atg', 'startle-coding',
+               'startle-coding-start']
 
 # Pairs whose predictions should agree; reported as a sanity check.
 COMPARE = [('prodigal', 'pyrodigal')]
