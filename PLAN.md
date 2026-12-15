@@ -19,41 +19,66 @@ modelling background.*
 | Part | Technology |
 |---|---|
 | Benchmarking framework | Python, Jug for job coordination |
-| New gene caller | Rust (crate name `orfcoder` is a placeholder) |
+| New gene caller | Rust (`startle`) |
 | Environment | pixi (conda-forge + bioconda). Rust crates via cargo only |
 
 Repository layout:
 
 ```
-pixi.toml              # environment and tasks (build, bench, test, report)
-orfcoder/              # Rust crate (Cargo.toml, src/, tests/)
+pixi.toml              # environment and tasks (build, fetch, bench, test, report)
+startle/              # Rust crate (Cargo.toml, src/, tests/)
 bench/                 # Python package
+  paths.py             # the only place that knows where data lives
   jugfile.py           # task graph
+  jug_timing.py        # timing runs (separate graph and jugdir; one worker)
+  tasks.py             # Jug tasks
   impls.py             # registry of implementations (how to run, parse, version)
-  datasets.py          # manifest handling and downloads
+  datasets.py          # manifest handling and downloads (`pixi run fetch`)
   reference.py         # parse reference annotations and verified starts
   evaluate.py          # metrics
   measure.py           # run a subprocess, record wall/CPU time and peak RSS
-  report.py            # aggregate results into tables/plots
+  report.py            # aggregate results into tables
   tests/
-data/
-  manifest.tsv         # genomes: id, accession, translation table, GC, initiation class, sources
-  verified/            # small curated verified-start tables, with provenance (in git)
-  genomes/             # downloaded data (gitignored)
-results/               # generated reports (gitignored, or committed snapshots)
+data/                  # CURATED, in git, small
+  manifest.tsv         # genomes: id, translation table, initiation class, ...
+  sources.tsv          # for each genome file: URL (pinned) + SHA-256 + provenance
+external/              # DOWNLOADED, gitignored; `pixi run fetch` re-creates it
+  genomes/<id>/        # genome.fna, reference.gff, verified.gff (+ .sha256 stamps)
+generated/             # PRODUCED by the benchmark, gitignored; `pixi run bench` re-creates it
+  bench.jugdata/       # Jug store
+  timing.jugdata/
+  runs/<mode>/<impl>/<version>/<genome>.gff   # gene-caller outputs (+ .stderr)
+  reports/             # TSV tables from `pixi run report`
 ```
 
+Data rules:
+
+- `data/` holds only what we curate by hand. Verified-start tables that can be
+  downloaded are *not* copied there: they are pinned in `sources.tsv` (URL at
+  a fixed commit + checksum) and downloaded to `external/`.
+- `external/` is only ever read by the benchmark, never written. Downloading is
+  an explicit step (`pixi run fetch`), not a Jug task; the jugfile wraps
+  downloaded files in `timed_path`, so a re-download invalidates downstream
+  tasks.
+- `generated/` is only ever written by the benchmark. Deleting it loses nothing
+  that cannot be recomputed.
+- Either can be a symlink to another disk.
+
 pixi dependencies to start with: `python`, `jug`, `pyrodigal`, `prodigal`,
-`ncbi-datasets-cli`, `pandas`, `pytest`, `rust`. Rust crates to start with
+`pandas`, `pytest`, `rust`. (`ncbi-datasets-cli` is not needed yet: downloads
+are plain URLs pinned by checksum.) Rust crates to start with
 (cargo): `clap`, `needletail` (FASTA/FASTQ, gz), `anyhow`.
 
 pixi tasks:
 
-- `pixi run build`: `cargo build --release` in `orfcoder/`
-- `pixi run bench`: `jug execute bench/jugfile.py`, with N workers via
-  `pixi run bench -- -j` or several terminals
+- `pixi run build`: `cargo build --release` in `startle/`
+- `pixi run fetch`: download into `external/` and verify checksums
+  (`python -m bench.datasets check` re-verifies)
+- `pixi run bench`: `jug execute bench/jugfile.py`; for N workers, run it in
+  N terminals (or N background processes)
 - `pixi run status`: `jug status`
-- `pixi run report`: write `results/` tables
+- `pixi run time`: timing runs, single worker
+- `pixi run report`: print tables and write them to `generated/reports/`
 - `pixi run test`: `pytest bench/tests` and `cargo test`
 
 ## The implementation contract
@@ -73,8 +98,10 @@ Every gene caller under test is a command-line program that:
 - `version()`: a string that changes whenever the implementation changes. For
   the Rust binary that is a hash of the binary. For conda packages it is the
   package version. It is passed into every Jug task as an argument, because Jug
-  hashes arguments and not code, so rebuilding `orfcoder` automatically
-  invalidates its results;
+  hashes arguments and not code, so rebuilding `startle` automatically
+  invalidates its results. The same trick covers our own code: `reference.py`
+  and `evaluate.py` each have a `VERSION` constant, passed explicitly to their
+  tasks (Jug ignores default argument values); bump it when changing them;
 - `supports`: oracle-stop mode, which translation tables, metagenomic mode.
 
 Initial implementations:
@@ -83,7 +110,7 @@ Initial implementations:
 |---|---|---|
 | `prodigal` | Prodigal binary, single mode | reference baseline |
 | `pyrodigal` | pyrodigal CLI | should match `prodigal`; a sanity check |
-| `orfcoder-*` | Rust variants, selected by flag | one entry per model variant |
+| `startle-*` | Rust variants, selected by flag | one entry per model variant |
 | `genemarks2` | GeneMarkS-2 | later; licence, manual install |
 | `balrog` | Balrog | later; check bioconda availability |
 
@@ -103,7 +130,7 @@ because it is less sensitive to load.
 ### Task graph (jugfile)
 
 ```
-fetch_genome(accession)              -> path (FASTA + reference GFF)
+(pixi run fetch, outside Jug)        -> external/genomes/<id>/...
 load_reference(genome, verified)     -> reference genes (stop key -> start, verified flag)
 run_impl(impl, version, genome, tt)  -> GFF path + measurements
 evaluate(prediction, reference)      -> metrics dict
@@ -151,12 +178,17 @@ class (SD / weak-SD / non-SD / leaderless) and translation table.
 
 ### Datasets, in order of arrival
 
-1. **E. coli K-12 MG1655** (GCF_000005845.2) with EcoGene-derived verified
-   starts, taken from a later paper's supplement. Record the source in
-   `data/verified/`.
-2. **The GeneMarkS-2 / StartLink verified-start genomes**: check the list
-   against their supplements. This set mixes SD, weak-SD and leaderless
-   genomes.
+1. **E. coli K-12 MG1655** with EcoGene-derived verified starts (769 genes).
+2. **The GeneMarkS-2 / StartLink verified-start genomes.** *Done together with
+   E. coli:* all five come from the StartLink experiments repository
+   (`github.com/gatech-genemark/StartLink-exp`, `data/verified/`, pinned at
+   commit 518b8f4), each as a self-consistent bundle of sequence, annotation
+   and verified starts: E. coli (769), *M. tuberculosis* H37Rv (701),
+   *R. denitrificans* OCh 114 (526), *H. salinarum* R1 (530), *N. pharaonis*
+   (315). The repository has no licence, so the files are downloaded, never
+   redistributed. The annotations are old snapshots (E. coli is the pre-2014
+   NC_000913, PTT-derived); for the 3′ metrics, consider switching to current
+   RefSeq once coordinates are checked against the verified sets.
 3. **A diversity panel for 3′ accuracy and stress tests:**
    - high GC (*Streptomyces*, *M. tuberculosis* H37Rv GCF_000195955.2);
    - non-SD (*Bacteroides*);
@@ -174,15 +206,25 @@ class (SD / weak-SD / non-SD / leaderless) and translation table.
 
 Each phase ends with a results table compared against the previous phase.
 
-### Phase 0: scaffolding
+### Phase 0: scaffolding — done 2026-12-15
 
 - `pixi.toml` with dependencies and tasks.
-- `cargo new --lib orfcoder`, with a `src/bin/` CLI that reads FASTA and writes
+- `cargo new --lib startle`, with a `src/bin/` CLI that reads FASTA and writes
   an empty GFF3.
 - `.gitignore` for `data/genomes`, `*.jugdata` and `target/`.
 - **Exit:** `pixi run build` and `pixi run test` pass on a clean checkout.
 
-### Phase 1: benchmark MVP (E. coli only)
+### Phase 1: benchmark MVP — done 2026-12-15
+
+All five verified genomes are in, not only E. coli. Results: `prodigal` and
+`pyrodigal` give identical predictions on all five genomes. Prodigal's start
+accuracy on verified genes: E. coli 97.7%, *M. tuberculosis* 89.0%,
+*R. denitrificans* 95.1%, *H. salinarum* 97.2%, *N. pharaonis* 98.4%.
+`startle-stub` (no genes) runs through the same pipeline. Not yet done: a
+timing run (`pixi run time`); stratified (rather than per-genome) tables, which
+are only useful once there are more genomes.
+
+Original plan:
 
 - Manifest, download, reference parsing and verified-start loading for
   E. coli.
@@ -203,9 +245,9 @@ These set the floor that any real model has to beat.
   retrofit. Handle `N` runs, contig edges (partial ORFs) and circular
   replicons.
 - **Baselines:**
-  - `orfcoder-longest`: for each stop, the most upstream start. Keep ORFs
+  - `startle-longest`: for each stop, the most upstream start. Keep ORFs
     ≥ 90 bp, and resolve overlaps greedily by length.
-  - `orfcoder-atg`: as above, but take the most upstream ATG if any, else
+  - `startle-atg`: as above, but take the most upstream ATG if any, else
     GTG/TTG.
 - **Oracle-stop mode:** `--stops file`, so only the start choice is evaluated.
 - Add the table-4 genome to the benchmark. A table-11 run on it should show
@@ -304,10 +346,11 @@ the contribution of each feature.
 
 ## Open questions
 
-- Which paper supplement gives the most reliable EcoGene verified-start
-  table?
-- The exact list of GeneMarkS-2 / StartLink verified genomes, and where their
-  verified starts are deposited.
+- ~~Which paper supplement gives the most reliable EcoGene verified-start
+  table?~~ and ~~the list of GeneMarkS-2 / StartLink verified genomes~~:
+  resolved, see Datasets item 2 (StartLink-exp repository).
+- Should the 3′ reference move from the StartLink-exp annotation snapshots to
+  current RefSeq?
 - Is GeneMarkS-2's licence compatible with including it in a published
   benchmark?
 - Output: GFF3 only, or also protein FASTA and per-gene score tables?

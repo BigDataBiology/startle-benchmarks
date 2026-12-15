@@ -1,0 +1,58 @@
+"""Where things live on disk.
+
+Three kinds of data, kept in three separate top-level directories:
+
+- ``data/``      curated, small, version-controlled: genome manifest, pinned
+                 download sources (URL + checksum), hand-made tables.
+- ``external/``  everything downloaded from outside (genomes, reference
+                 annotations, verified starts). Never edited by hand and never
+                 written by the benchmark. Deleting it is safe: ``pixi run
+                 fetch`` re-downloads it and checks every file against
+                 ``data/sources.tsv``.
+- ``generated/`` everything the benchmark produces (Jug stores, gene-caller
+                 outputs, reports). Deleting it is safe: ``pixi run bench``
+                 regenerates it.
+
+Code must only ever *read* from ``external/`` and only *write* to
+``generated/``. To put either on another disk, make it a symlink.
+"""
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+DATA_DIR = ROOT / 'data'
+EXTERNAL_DIR = ROOT / 'external'
+GENERATED_DIR = ROOT / 'generated'
+
+MANIFEST = DATA_DIR / 'manifest.tsv'
+SOURCES = DATA_DIR / 'sources.tsv'
+
+STARTLE_BIN = ROOT / 'startle' / 'target' / 'release' / 'startle'
+
+
+def external_genome_dir(genome_id: str) -> Path:
+    return EXTERNAL_DIR / 'genomes' / genome_id
+
+
+def _safe(s: str) -> str:
+    return re.sub(r'[^A-Za-z0-9._+-]', '_', s)
+
+
+def run_output(impl: str, version: str, genome_id: str, mode: str = 'full') -> Path:
+    """GFF output of one gene-caller run.
+
+    The name is built from every task argument that affects the output, so
+    parallel workers never write to the same file.
+    """
+    return GENERATED_DIR / 'runs' / mode / _safe(impl) / _safe(version) / f'{_safe(genome_id)}.gff'
+
+
+def timing_output(impl: str, version: str, genome_id: str) -> Path:
+    return GENERATED_DIR / 'timing' / _safe(impl) / _safe(version) / f'{_safe(genome_id)}.gff'
+
+
+REPORTS_DIR = GENERATED_DIR / 'reports'
+BENCH_JUGDIR = GENERATED_DIR / 'bench.jugdata'
+TIMING_JUGDIR = GENERATED_DIR / 'timing.jugdata'

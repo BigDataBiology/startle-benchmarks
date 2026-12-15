@@ -1,0 +1,6 @@
+genome_id	organism	domain	translation_table	initiation_class	verified_starts	notes
+ecoli_k12	Escherichia coli K-12 MG1655	Bacteria	11	SD	yes	EcoGene-derived verified starts via StartLink-exp; old (pre-2014) NC_000913 annotation
+mtb_h37rv	Mycobacterium tuberculosis H37Rv	Bacteria	11	SD+leaderless	yes	high GC
+rden_och114	Roseobacter denitrificans OCh 114	Bacteria	11	SD	yes	chromosome and 4 plasmids
+hsal_r1	Halobacterium salinarum R1	Archaea	11	leaderless	yes	high GC; chromosome and 4 plasmids
+npha_dsm2160	Natronomonas pharaonis DSM 2160	Archaea	11	leaderless	yes	high GC; chromosome and 2 plasmids
