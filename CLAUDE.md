@@ -56,7 +56,7 @@ CI (`.github/workflows/ci.yml`) runs only `pixi run test`.
 - `_run` refuses to run if an implementation's version changed after the graph was built.
 - Keep `BENCHMARKED` in `impls.py`, not in the jugfile: `jug_timing.py` would otherwise import the whole benchmark graph.
 
-**Measurement** (`bench/measure.py`): `Popen` plus `os.wait4` record wall time, user + system CPU time and peak RSS (KiB). Under contention, parallel runs inflate even CPU time by up to about 3×. Only the timing graph counts for speed: a single worker, 3 repeats, medians.
+**Measurement** (`bench/measure.py`): `Popen` plus `os.wait4` record wall time and user + system CPU time. Peak RSS (KiB) comes from GNU time (`time` in the pixi environment), which runs the command: our own `wait4` would count this Python process's memory at fork (a ~43 MB floor). Bump `measure.VERSION` when what is measured changes; the timing tasks take it as an argument (the run tasks do not, so Balrog is not rerun). Under contention, parallel runs inflate even CPU time by up to about 3×. Only the timing graph counts for speed: a single worker, 3 repeats, medians.
 
 **Implementation contract** (`bench/impls.py`):
 - Each gene caller is a CLI that takes a FASTA file (possibly several contigs), a translation table and an output path, plus optionally `--stops` for oracle-stop mode.

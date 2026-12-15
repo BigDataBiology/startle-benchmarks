@@ -125,7 +125,12 @@ def summarize(genomes, refs, metrics, comparisons):
 
 
 def _time(impl_name, version, genome_id, genome_fna, table, reps):
-    """Run `reps` times sequentially; report medians. Run with ONE worker only."""
+    """Run `reps` times sequentially; report medians. Run with ONE worker only.
+
+    The timing tasks take `measure_version` (measure.VERSION), so that a
+    change in what is measured redoes them. The run tasks do not: their
+    measurements are taken under contention and only informative, and
+    redoing them would rerun Balrog."""
     out = paths.timing_output(impl_name, version, genome_id)
     runs = [_run(impl_name, version, genome_fna, table, out) for _ in range(reps)]
     return {'impl': impl_name, 'version': version, 'genome_id': genome_id, 'reps': reps,
@@ -136,12 +141,12 @@ def _time(impl_name, version, genome_id, genome_fna, table, reps):
 
 
 @TaskGenerator
-def time_impl(impl_name, version, genome_id, genome_fna, table, reps=3):
+def time_impl(impl_name, version, genome_id, genome_fna, table, measure_version, reps=3):
     return _time(impl_name, version, genome_id, genome_fna, table, reps)
 
 
 @TaskGenerator
-def time_startle(impl_name, version, genome_id, genome_fna, table, reps=3):
+def time_startle(impl_name, version, genome_id, genome_fna, table, measure_version, reps=3):
     return _time(impl_name, version, genome_id, genome_fna, table, reps)
 
 
@@ -149,4 +154,4 @@ def time_task(impl_name, version, genome_id, genome_fna, table):
     """The timing task of one implementation: `time_startle` for startle
     variants, `time_impl` for the other tools."""
     task = time_startle if impls.is_startle(impl_name) else time_impl
-    return task(impl_name, version, genome_id, genome_fna, table)
+    return task(impl_name, version, genome_id, genome_fna, table, measure.VERSION)

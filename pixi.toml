@@ -16,6 +16,7 @@ prodigal = "2.6.3.*"
 pandas = ">=2.2"
 pytest = ">=8"
 rust = ">=1.85"
+time = ">=1.10,<2"
 
 # Balrog runs its network through `python` (with PyTorch) and `mmseqs` found on
 # PATH. Kept in its own environment so the default one does not carry PyTorch;
