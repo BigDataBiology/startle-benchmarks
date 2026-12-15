@@ -1,0 +1,95 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+The benchmark for **startle**, a microbial gene predictor (Rust), against Prodigal, pyrodigal and Balrog. It measures start-site accuracy against experimentally verified starts, 3′ accuracy against reference annotations, and time and memory. `PLAN.md` is the benchmark plan: principles, datasets, phases and the planned downstream benchmark. Modelling work on startle itself happens in the `startle/` git submodule, which has its own docs (`GOALS.md`, `docs/roadmap.md`).
+
+## Commands
+
+Everything runs through pixi (linux-64; `PYTHONPATH` is set to the repository root, so `bench` imports as a package):
+
+```bash
+pixi install -e balrog   # Balrog's separate environment (PyTorch, MMseqs2)
+pixi run build           # cargo build --release in startle/
+pixi run fetch           # download into external/ and verify checksums (python -m bench.datasets fetch [GENOME_ID ...] [--force])
+pixi run python -m bench.datasets check   # re-verify downloads
+pixi run bench           # jug execute on bench/jugfile.py; start it again in other terminals to add workers
+pixi run status          # jug status
+pixi run report          # print tables, also written to generated/reports/
+pixi run time            # timing runs (bench/jug_timing.py): a SINGLE worker only
+pixi run test            # test-py (pytest bench/tests) and test-rs (cargo test in startle/)
+pixi run pytest bench/tests/test_evaluate.py::test_name   # a single test
+```
+
+CI (`.github/workflows/ci.yml`) runs only `pixi run test`.
+
+## Architecture
+
+**Data separation is a hard rule.** All paths are defined in `bench/paths.py`, and no other module knows where data lives:
+- `data/` is curated by hand and in git:
+  - `manifest.tsv` lists the genomes, with translation table and initiation class;
+  - `sources.tsv` gives the pinned URL, SHA-256 and provenance of each file, by role (`genome`, `reference`, `verified`, `silver`);
+  - `tool_sources.tsv` does the same for tool data, such as Balrog's model weights.
+  Downloadable tables are pinned there, never copied into `data/`.
+- `external/` holds the downloads (`genomes/<id>/`, `tools/<tool>/`, `archives/`). The benchmark only reads it, and `pixi run fetch` re-creates it. A source URL of the form `<archive>.zip#<member>` names one file inside a zip, which is downloaded once into `archives/`.
+- `generated/` holds all benchmark output (Jug stores, gene calls, reports). The benchmark is the only thing that writes there, and `pixi run bench` re-creates it. Run outputs go to `runs/<mode>/<impl>/<version>/<genome>.gff`, named from every task argument so that parallel workers never collide.
+- `external/` and `generated/` can each be a symlink to another disk.
+- Downloads are deliberately not Jug tasks. The jugfile reads inputs through `timed_path`, so a re-download invalidates downstream tasks.
+
+**Task graph** (`bench/jugfile.py`, tasks in `bench/tasks.py`):
+1. For each genome, `load_reference` builds the reference.
+2. `run_impl` runs each implementation in `impls.BENCHMARKED` that supports the genome's translation table, and `evaluate_run` scores the output.
+3. The `impls.COMPARE` pairs (prodigal vs pyrodigal) go through `compare_runs` as a sanity check.
+4. `summarize` collects everything, and `bench/report.py` reads the result.
+
+**Jug invalidation.** Jug hashes task arguments, not code, so versions are passed in as explicit arguments:
+- Each `Impl.version()` in `bench/impls.py`. Startle's version is a hash of its release binary, so rebuilding it invalidates startle's results. Conda packages use their package version.
+- `reference.VERSION` and `evaluate.VERSION` are bumped by hand whenever those modules change.
+- Pass versions explicitly: Jug ignores default argument values when hashing.
+- `_run` refuses to run if an implementation's version changed after the graph was built.
+- Keep `BENCHMARKED` in `impls.py`, not in the jugfile: `jug_timing.py` would otherwise import the whole benchmark graph.
+
+**Measurement** (`bench/measure.py`): `Popen` plus `os.wait4` record wall time, user + system CPU time and peak RSS (KiB). Under contention, parallel runs inflate even CPU time by up to about 3×. Only the timing graph counts for speed: a single worker, 3 repeats, medians.
+
+**Implementation contract** (`bench/impls.py`):
+- Each gene caller is a CLI that takes a FASTA file (possibly several contigs), a translation table and an output path, plus optionally `--stops` for oracle-stop mode.
+- It writes GFF3 CDS features in 1-based inclusive coordinates that include the stop codon, with `partial` flags for genes running off contig edges.
+- To add a caller, add an `Impl` to `IMPLS` and its name to `BENCHMARKED`.
+- `startle-stub` is a placeholder that writes no genes until startle has real variants.
+
+**Evaluation** (`bench/reference.py`, `bench/evaluate.py`):
+- Genes are identified by their 3′ key, `(seqid, strand, stop coordinate)`. On `+` that is the GFF `end`, on `−` the GFF `start`.
+- Strand handling is where bugs happen. Unit-test evaluator changes on hand-made toy GFFs that cover both strands, contig edges and genes spanning the origin of a circular replicon.
+- The reference annotation is used **only for 3′ ends; never evaluate starts against it**, because most annotation starts come from Prodigal or GeneMarkS-2 themselves. Starts are scored against the verified set and, separately, against the "silver" StartLink+ set (prefix `silver_`, never pooled with verified starts).
+- The reference drops genes that no caller can be expected to predict (pseudogenes, partial or joined features, frameshifts, selenocysteine, non-clean ORFs) and counts each exclusion by reason.
+- The evaluator also gives an error breakdown: misses and false positives are classified by what overlaps them by more than 60 bp, and wrong starts are split into too long and too short.
+
+## The startle submodule
+
+`startle/` is pinned to a startle commit, so each commit here records which startle it benchmarks.
+
+The dependency runs one way only: this repository depends on startle, never the reverse. In the long run, almost all users will clone and use startle without caring about the benchmarks, so startle must stand alone. Startle's docs may link to this repository, for example to point to benchmark results. But startle's code, tests, build and CI must not need this repository, its paths (`bench/`, `data/`, `external/`, `generated/`) or its pixi environment. The benchmark talks to startle only through its command-line interface and GFF3 output. If the benchmark needs something from startle, add it to startle as a general feature, such as a CLI flag, and not as a benchmark-specific hook.
+
+Submodule checkouts start on a detached HEAD. To change startle:
+1. Inside `startle/`, `git switch main`, edit, commit and push.
+2. Run the benchmark and report here.
+3. `git add startle` and commit, with the results table in the commit message.
+
+## Gotchas
+
+- The StartLink-exp annotations are old PTT-derived GFFs. They restart `id=` numbering on each replicon, so joined-feature detection must key on `(seqid, ID)`. Keying on the ID alone once excluded 887 *H. salinarum* genes.
+- In the E. coli snapshot, every verified start equals the annotation's start. This is harmless, since annotation starts are never used.
+- NCBI replaces an assembly's `_genomic.gff.gz` when it re-annotates the assembly, so the StartLink+ genomes' reference checksums can stop matching. `fetch` then fails; re-pin the checksum (coordinates are unchanged).
+- Balrog (run in its own pixi environment through `bench/balrog_run.py`):
+  - It exits 0 when its PyTorch step fails and writes no output. Only the output check in `balrog_run.py` catches this.
+  - `--temp ./x` is ignored; use `--temp=/abs/path`. It leaves empty MMseqs2 scratch directories in `/tmp/balrog_mmseqs_index` regardless.
+  - `torch.hub` prompts for trust unless the hub directory already holds the repo, and importing `hubconf` writes `__pycache__` next to it.
+  - bioconda's `balrog` package lacks its `mmseqs2` and `pytorch` dependencies, so `pixi.toml` lists them.
+  - PyTorch 1.x needs `GLIBC_TUNABLES=glibc.rtld.execstack=2` on glibc ≥ 2.41.
+
+## Conventions
+
+- Commit message prefixes: `ENH`, `DOC`, `BUG`, etc.
+- StartLink-exp data has no licence: download it, never redistribute it.

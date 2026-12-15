@@ -24,88 +24,13 @@
 | New gene caller | Rust (`startle`, a separate repository, included as a git submodule) |
 | Environment | pixi (conda-forge + bioconda). Rust crates via cargo only |
 
-Repository layout:
+How the code is organised (repository layout, data rules, Jug invalidation,
+the implementation contract, gene coordinates, measurement) is described in
+`CLAUDE.md`.
 
-```
-pixi.toml              # environment and tasks (build, fetch, bench, test, report)
-startle/               # git submodule: the startle repository (Rust crate)
-bench/                 # Python package
-  paths.py             # the only place that knows where data lives
-  jugfile.py           # task graph
-  jug_timing.py        # timing runs (separate graph and jugdir; one worker)
-  tasks.py             # Jug tasks
-  impls.py             # registry of implementations (how to run, parse, version)
-  datasets.py          # manifest handling and downloads (`pixi run fetch`)
-  reference.py         # parse reference annotations and verified starts
-  evaluate.py          # metrics
-  measure.py           # run a subprocess, record wall/CPU time and peak RSS
-  report.py            # aggregate results into tables
-  tests/
-data/                  # CURATED, in git, small
-  manifest.tsv         # genomes: id, translation table, initiation class, ...
-  sources.tsv          # for each genome file: URL (pinned) + SHA-256 + provenance
-external/              # DOWNLOADED, gitignored; `pixi run fetch` re-creates it
-  genomes/<id>/        # genome.fna, reference.gff, verified.gff, silver.gff (+ .sha256 stamps)
-  archives/            # zip archives that sources point into (`<url>.zip#<member>`)
-generated/             # PRODUCED by the benchmark, gitignored; `pixi run bench` re-creates it
-  bench.jugdata/       # Jug store
-  timing.jugdata/
-  runs/<mode>/<impl>/<version>/<genome>.gff   # gene-caller outputs (+ .stderr)
-  reports/             # TSV tables from `pixi run report`
-```
+## Implementations
 
-Data rules:
-
-- `data/` holds only what we curate by hand. Verified-start tables that can be
-  downloaded are *not* copied there: they are pinned in `sources.tsv` (URL at
-  a fixed commit + checksum) and downloaded to `external/`.
-- `external/` is only ever read by the benchmark, never written. Downloading is
-  an explicit step (`pixi run fetch`), not a Jug task; the jugfile wraps
-  downloaded files in `timed_path`, so a re-download invalidates downstream
-  tasks.
-- `generated/` is only ever written by the benchmark. Deleting it loses nothing
-  that cannot be recomputed.
-- Either can be a symlink to another disk.
-
-pixi dependencies to start with: `python`, `jug`, `pyrodigal`, `prodigal`,
-`pandas`, `pytest`, `rust`. (`ncbi-datasets-cli` is not needed yet: downloads
-are plain URLs pinned by checksum.) Rust crates to start with
-(cargo): `clap`, `needletail` (FASTA/FASTQ, gz), `anyhow`.
-
-pixi tasks:
-
-- `pixi run build`: `cargo build --release` in the `startle/` submodule
-- `pixi run fetch`: download into `external/` and verify checksums
-  (`python -m bench.datasets check` re-verifies)
-- `pixi run bench`: `jug execute bench/jugfile.py`; for N workers, run it in
-  N terminals (or N background processes)
-- `pixi run status`: `jug status`
-- `pixi run time`: timing runs, single worker
-- `pixi run report`: print tables and write them to `generated/reports/`
-- `pixi run test`: `pytest bench/tests` and `cargo test`
-
-## The implementation contract
-
-Every gene caller under test is a command-line program that:
-
-- **takes** a FASTA file (one genome, possibly several contigs), a translation
-  table, and an output path. Optionally it also takes a stop list for
-  oracle-stop mode;
-- **writes** GFF3 with CDS features, 1-based inclusive coordinates **including
-  the stop codon**, and `partial` flags for genes running off contig edges.
-
-`bench/impls.py` holds one entry per implementation:
-
-- `name`;
-- `argv(genome, table, out, stops=None)`, which builds the command;
-- `version()`: a string that changes whenever the implementation changes. For
-  the Rust binary that is a hash of the binary. For conda packages it is the
-  package version. It is passed into every Jug task as an argument, because Jug
-  hashes arguments and not code, so rebuilding `startle` automatically
-  invalidates its results. The same trick covers our own code: `reference.py`
-  and `evaluate.py` each have a `VERSION` constant, passed explicitly to their
-  tasks (Jug ignores default argument values); bump it when changing them;
-- `supports`: oracle-stop mode, which translation tables, metagenomic mode.
+Each gene caller is an entry in `bench/impls.py`.
 
 Initial implementations:
 
@@ -118,47 +43,6 @@ Initial implementations:
 | `balrog` | Balrog 0.5.1 (bioconda) | own pixi env (PyTorch, MMseqs2); pinned models in `external/tools/`; run single-threaded via `bench/balrog_run.py`; tables 11 and 4 |
 
 ## Benchmark framework
-
-### Measurement
-
-`measure.py` runs each command with `subprocess.Popen` plus `os.wait4`, which
-returns the child's `rusage`. It records wall time, user + system CPU time and
-peak RSS (`ru_maxrss`, KiB on Linux). Exit status and stderr are kept.
-
-Correctness runs execute in parallel. Timing runs are noisy under contention,
-so they are a separate Jug target (`time_*`). They run with a single worker,
-repeat 3×, and report the median. CPU time is reported alongside wall time
-because it is less sensitive to load.
-
-### Task graph (jugfile)
-
-```
-(pixi run fetch, outside Jug)        -> external/genomes/<id>/...
-load_reference(genome, verified)     -> reference genes (stop key -> start, verified flag)
-run_impl(impl, version, genome, tt)  -> GFF path + measurements
-evaluate(prediction, reference)      -> metrics dict
-aggregate(all metrics)               -> tables
-```
-
-- Output files are named from the task arguments (impl, version, genome), so
-  parallel workers never collide.
-- Downloaded inputs are wrapped in `timed_path` so re-downloading invalidates
-  downstream tasks.
-- Each genome-implementation pair is one task, which takes seconds to minutes:
-  the right Jug granularity.
-
-### Gene identity and coordinates
-
-- A gene is keyed by its **3′ end**: `(seqid, strand, stop position)`. On `+`
-  that is the GFF `end`, on `−` it is the GFF `start`. A start is then just the
-  other coordinate.
-- Strand conventions are where bugs happen. Unit-test the evaluator on
-  hand-made toy GFFs that cover both strands, contig edges and genes spanning
-  the origin of a circular replicon.
-- Exclude from reference sets: pseudogenes, partial genes, genes with
-  programmed frameshifts (e.g. `prfB`, `dnaX`), selenoprotein and
-  pyrrolysine genes, and features with joined coordinates. Count them
-  separately so the exclusions are visible.
 
 ### Metrics
 
