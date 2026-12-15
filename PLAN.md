@@ -346,6 +346,113 @@ point per gene caller.
   most interesting failure mode), then GUNC, then eggNOG-mapper (largest
   database, slowest).
 
+## Population benchmarks (many genomes of one species)
+
+*Added 2026-12-16. Not scheduled yet.*
+
+### Idea
+
+One genome gives little evidence about any single start, but hundreds or
+thousands of genomes of the same species do. The evidence has to come from
+the sequences, not from their annotations. A consensus of annotations across
+1,000 genomes is mostly a consensus of Prodigal and PGAP calls, so it would
+score agreement with Prodigal, not correctness (the same reason as Principle 4).
+
+### Benchmarks
+
+1. **Consistency (no truth needed).** Run each caller on every genome, group
+   orthologs and check that the predicted starts and stops fall on the same
+   alignment column.
+   - Strongest form: orthologs whose gene plus ±200 bp is identical between
+     two strains. A caller should give identical calls on identical local
+     sequence, so any difference is an error by construction, and it can only
+     come from genome-wide self-training. This measures how stable training is.
+   - A caller that is wrong in the same way every time scores perfectly here.
+     Consistency measures noise, not bias, so it is always reported next to
+     verified-start accuracy, never alone.
+   - It matters downstream: inconsistent starts split orthologs into separate
+     clusters in pangenome tools (Panaroo, Roary).
+   - Runs in full and oracle-stop mode.
+2. **Population-genetic start evidence ("bronze" set).** For competing starts
+   on the same stop, ask whether the extension region between them is coding,
+   using within-species variation:
+   - frameshifting indels (length not a multiple of 3) in the extension while
+     the gene body stays intact, or in-frame stops in the extension in some
+     strains: the extension is not coding;
+   - start-codon loss: the candidate start mutates to a non-start codon in
+     some strains while the gene stays intact;
+   - codon-position structure of SNPs: in coding sequence, SNPs pile up at
+     third positions and pN/pS < 1; in UTRs they are spread evenly.
+
+   Most of this evidence is one-sided ("the start is downstream of here"), so
+   it is scored as constraints, like the Venter et al. peptides in Datasets
+   item 5: a predicted start upstream of a constraint is wrong.
+   **Calibrate on gold first**: measure how often the bronze constraints
+   contradict the verified *E. coli* starts. That gives the method's own error
+   rate. Bronze is reported separately, never pooled with verified or silver
+   starts.
+3. **False positives from selection.** Take predicted ORFs that are not in
+   the reference, especially short ones, and check whether they look selected
+   across strains (pN/pS < 1, no frameshifts or premature stops). A spurious
+   "shadow" ORF inside a real gene shows that gene's codon periodicity shifted
+   by one or two positions. This gives a specificity metric that does not
+   depend on RefSeq being complete (cf. Sberro et al. 2019, RNAcode over
+   metagenomes for small proteins).
+4. **Cross-species conservation** is already covered by the StartLink+ silver
+   set (genus and family distance). Within-species data complements it:
+   alignment is trivial and unambiguous, but divergence is low.
+
+### Biases
+
+- **Too rare:** accessory genes present in only a few genomes give little
+  signal.
+- **Too conserved:** core genes under very strong conservation have almost no
+  SNPs, so benchmark 2 says little about them either. Coverage is best for
+  moderately diverse genes.
+- **Mitigation:** stratify every metric by gene frequency in the pangenome
+  and by divergence, and report coverage per stratum, not only accuracy (as
+  the reference already counts its exclusions).
+- **Bias across species:** the well-sampled species are mostly mid-GC,
+  SD-using pathogens, and *M. tuberculosis* is too clonal to give much signal.
+  GTDB species clusters with ≥100 genomes, MAGs included, would help reach
+  environmental taxa.
+
+### Datasets
+
+- **E. coli first:** about 500 dereplicated complete RefSeq genomes. Anchor
+  the orthologs of the 769 verified genes by their 3′ end, compute benchmarks
+  1 and 2, and calibrate the bronze constraints against EcoGene (and the
+  Ribo-seq consensus, once it exists).
+- **Then *B. fragilis*** (non-SD), if the bronze constraints agree with
+  EcoGene at roughly ≥98%. This fills the non-SD gap, where there is no
+  experimental start set and StartLink+ is the only stand-in. Other
+  well-sampled candidates: *Klebsiella*, *P. aeruginosa*, *Campylobacter*,
+  *Streptococcus*.
+- The genome lists are too long for `sources.tsv` and need their own pinned
+  table (accession, URL, SHA-256) in `data/`.
+
+### Related work
+
+None of these are benchmarks; they correct or harmonise annotations.
+
+- **ggCaller** (Horsfield et al., Genome Research 2023) calls genes on a
+  population-wide de Bruijn graph and chooses starts partly by how often a
+  start is chosen across the population, on top of Balrog's start score.
+  It should be benchmarked as a caller, but it wins benchmark 1 almost by
+  construction, which is one more reason benchmark 1 never stands alone.
+- **ORFcor** (Klassen & Currie, PLoS ONE 2013) corrects starts and stops to
+  the consensus of at least 5 orthologs at ≥90% identity, and reports
+  inconsistencies in 53% of ortholog sets across five *Burkholderia* genomes.
+  It votes over annotations, which is the circularity avoided here.
+- **PEPPAN** (Zhou et al., Genome Research 2020) and **Panaroo**
+  (Tonkin-Hill et al. 2020) produce consistent pangenome annotation and
+  repair fragmented or missed genes.
+- **GenePRIMP** (Pati et al., Nature Methods 2010) flags genes that are too
+  long or too short compared with their homologs.
+- No benchmark found (quick search) that uses within-species polymorphism
+  (indels, stops, start loss, SNP codon position) to score starts:
+  benchmark 2 looks new.
+
 ## Complexity to handle, and when
 
 Moved to startle's `docs/roadmap.md`. On the benchmark side, the cases that
