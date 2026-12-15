@@ -478,8 +478,9 @@ panels have no gene-level truth. They are for:
 
 ### Panels
 
-- **A. Deep single-species sets:** 1,000 dereplicated genomes each, complete
-  assemblies where there are enough. Chosen to span GC and initiation class,
+- **A. Deep single-species sets:** 1,000 dereplicated genomes each, mixing
+  long-read (or hybrid) complete assemblies and Illumina drafts, with the
+  sequencing technology recorded for each. Chosen to span GC and initiation class,
   and to overlap the verified and silver genomes where possible:
   - A1 *E. coli* (SD, 51% GC; verified starts);
   - A2 *B. subtilis* (strong SD, 43% GC);
@@ -498,19 +499,30 @@ panels have no gene-level truth. They are for:
   uniformly: a uniform sample is mostly Pseudomonadota and Bacillota. Force
   in archaea and the table-4 clades (Mycoplasmatota). GTDB representatives
   include MAG-derived species, which reach CPR and DPANN; proGenomes is
-  mostly isolates.
+  mostly isolates. Sequencing technology is recorded, not sampled on.
 - **C. 10,000 random MAGs from SPIRE.** The distribution users actually see:
   dominated by common species, habitats and quality levels as they occur.
+  SPIRE is almost all Illumina, so C has a long-read companion, **C-LR**:
+  random MAGs from public PacBio HiFi and Oxford Nanopore metagenomes (studies
+  to be chosen), as many as are available up to 10,000.
 - **D. 10,000 SPIRE MAGs, at most 1 per species** (SPIRE's species-level
   clusters). Diversity instead of abundance. C against D separates "how well
   does it do on typical data" from "how well does it do across the tree".
-- **E. Whole metagenomic assemblies**, a few dozen from SPIRE across
-  habitats, unbinned contigs included. This is the input of `-p meta` and of
-  RGI and eggNOG-mapper runs on assemblies. The unbinned fraction holds the
-  phages, plasmids, eukaryotic contigs and short contigs that MAGs filter
-  out.
+  **D-LR** is the same for long-read MAGs; expect far fewer than 10,000.
+- **E. Whole metagenomic assemblies**, unbinned contigs included: a few dozen
+  Illumina assemblies from SPIRE across habitats, and a matching number of
+  HiFi and ONT assemblies. This is the input of `-p meta` and of RGI and
+  eggNOG-mapper runs on assemblies. The unbinned fraction holds the phages,
+  plasmids, eukaryotic contigs and short contigs that MAGs filter out.
+  Include **mock communities sequenced with all three technologies**
+  (e.g. ZymoBIOMICS standards, which have public Illumina, HiFi and ONT
+  data): their member genomes are known, so the calls on the reference
+  genomes serve as truth, and the same community compares the technologies
+  directly.
 - **F. Fragmented complete genomes**, made from panels A and B by cutting
-  each genome at contig lengths drawn from the real SPIRE MAGs of panel C.
+  each genome at contig lengths drawn from real MAGs (panel C for Illumina,
+  C-LR for long reads; kept separate, since the length distributions differ
+  greatly).
   The complete genome's calls are the reference, so this measures exactly
   what fragmentation does (genes lost or truncated at contig edges, spurious
   calls on short contigs). The downstream benchmark's simulated MAGs are made
@@ -523,11 +535,32 @@ panels have no gene-level truth. They are for:
     other recoded lineages, also as a test of code detection if startle ever
     does it.
 
+### Sequencing technology
+
+Short-read and long-read assemblies fail in different ways, and a gene caller
+sees both:
+
+- **Illumina:** fragmentation. Genes are cut at contig edges and short
+  contigs carry few complete genes; the errors in the sequence itself are
+  rare.
+- **Long reads:** contiguity is high, but uncorrected or lightly polished
+  ONT assemblies keep homopolymer indels. Each one is a frameshift that
+  breaks a gene into a truncated call plus a spurious fragment, or makes it
+  look like a pseudogene. HiFi assemblies have far fewer such errors.
+- What to measure: gene counts and length distributions against those on
+  the same species from the other technology (truncation shows up as an
+  excess of short genes), agreement with pyrodigal, and, on the mock
+  communities, error rates against the reference genomes.
+- Record technology in detail: Illumina, PacBio HiFi, ONT (with chemistry
+  and basecaller version when available; R9 against R10 matters), or hybrid.
+  The assembler is recorded too.
+
 ### Stratification
 
 Every scale-panel metric is stratified by GC bin, genome size, and, for MAGs,
 by quality (CheckM2 completeness and contamination; HQ / MQ) and
-fragmentation (N50, contig count). SPIRE MAGs are also stratified by habitat.
+fragmentation (N50, contig count). Every panel is stratified by sequencing
+technology. SPIRE MAGs are also stratified by habitat.
 
 ### Practicalities
 
@@ -536,9 +569,9 @@ fragmentation (N50, contig count). SPIRE MAGs are also stratified by habitat.
   committed: the list is the curated data, the script is its provenance.
   `fetch` reads these lists like `sources.tsv`. The downloads are tens of GB,
   so `external/` on another disk becomes the normal case.
-- **Cost:** Prodigal and startle on 10,000 MAGs is a few CPU-days at most,
-  fine with Jug. Balrog at ~10 min per genome is not: run it on a fixed
-  subsample (e.g. 200 per panel) only.
+- **Cost:** Prodigal, pyrodigal and startle on 10,000 MAGs is a few
+  CPU-days at most, fine with Jug. **Balrog is not run on the scale panels**
+  (~10 min per genome); it stays in the curated panel only.
 - **Separate jugfile and jugdir**, as for the downstream tasks, so the scale
   runs never slow down the main benchmark's `jug status`.
 - **Licences:** check redistribution terms for SPIRE and proGenomes before
