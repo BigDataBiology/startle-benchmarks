@@ -31,7 +31,7 @@ for g in genomes:
     files = datasets.genome_files(g.genome_id, sources)
     fna = _timed(files.genome)
     ref = tasks.load_reference(g.genome_id, fna, _timed(files.reference), _timed(files.verified),
-                               g.translation_table, reference.VERSION)
+                               _timed(files.silver), g.translation_table, reference.VERSION)
     refs.append(ref)
     runs = {}
     for name in impls.BENCHMARKED:

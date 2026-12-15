@@ -15,6 +15,10 @@ METRIC_COLUMNS = [
     'verified_start_too_long', 'verified_start_too_short',
     'median_wrong_offset_codons', 'wall_s', 'cpu_s', 'maxrss_kib',
 ]
+SILVER_COLUMNS = [
+    'genome_id', 'impl', 'n_silver', 'silver_stop_found', 'silver_start_acc',
+    'silver_start_too_long', 'silver_start_too_short', 'silver_median_wrong_offset_codons',
+]
 
 # Error breakdown. Missed reference genes and false positives are classified
 # by the gene overlapping them (by more than evaluate.OVERLAP_MIN_BP) on the
@@ -63,7 +67,8 @@ def main():
     comparisons = pd.DataFrame(summary['comparisons'])
 
     genomes.to_csv(paths.REPORTS_DIR / 'genomes.tsv', sep='\t', index=False)
-    metrics.drop(columns=['wrong_start_offsets_codons']).to_csv(
+    offsets = [c for c in metrics if c.endswith('wrong_start_offsets_codons')]
+    metrics.drop(columns=offsets).to_csv(
         paths.REPORTS_DIR / 'metrics.tsv', sep='\t', index=False)
     comparisons.to_csv(paths.REPORTS_DIR / 'comparisons.tsv', sep='\t', index=False)
 
@@ -72,14 +77,20 @@ def main():
     print('== Genomes and reference exclusions')
     gcols = ['genome_id', 'translation_table', 'initiation_class', 'gc', 'genome_bp',
              'reference_cds', 'reference_included', 'verified_cds', 'verified_included',
-             'verified_stop_in_reference', 'verified_start_equals_reference']
+             'verified_stop_in_reference', 'verified_start_equals_reference',
+             'silver_cds', 'silver_included', 'silver_stop_in_reference', 'silver_start_equals_reference']
     print(genomes[[c for c in gcols if c in genomes]].to_string(index=False, float_format='%.3f'))
-    excl = [c for c in genomes if c.startswith(('reference_excluded_', 'verified_excluded_'))]
+    excl = [c for c in genomes if c.startswith(('reference_excluded_', 'verified_excluded_', 'silver_excluded_'))]
     if excl:
         print(genomes[['genome_id', *excl]].fillna(0).astype({c: int for c in excl}).to_string(index=False))
 
     print('\n== Metrics (3\' vs reference annotation; starts vs verified set only)')
     print(metrics[METRIC_COLUMNS].to_string(index=False, float_format='%.3f'))
+
+    if 'n_silver' in metrics:
+        silver = metrics[metrics['n_silver'].notna()]
+        print('\n== Starts vs the silver set (StartLink+; partly derived from GeneMarkS-2, not a gold standard)')
+        print(silver[SILVER_COLUMNS].to_string(index=False, float_format='%.3f'))
 
     print('\n== Errors: missed reference genes (m) and false positives (fp), by what overlaps them')
     print('   (none / same strand / opposite strand / contig edge; len = median bp);')

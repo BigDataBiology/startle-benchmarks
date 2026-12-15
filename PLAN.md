@@ -43,7 +43,8 @@ data/                  # CURATED, in git, small
   manifest.tsv         # genomes: id, translation table, initiation class, ...
   sources.tsv          # for each genome file: URL (pinned) + SHA-256 + provenance
 external/              # DOWNLOADED, gitignored; `pixi run fetch` re-creates it
-  genomes/<id>/        # genome.fna, reference.gff, verified.gff (+ .sha256 stamps)
+  genomes/<id>/        # genome.fna, reference.gff, verified.gff, silver.gff (+ .sha256 stamps)
+  archives/            # zip archives that sources point into (`<url>.zip#<member>`)
 generated/             # PRODUCED by the benchmark, gitignored; `pixi run bench` re-creates it
   bench.jugdata/       # Jug store
   timing.jugdata/
@@ -189,18 +190,76 @@ class (SD / weak-SD / non-SD / leaderless) and translation table.
    redistributed. The annotations are old snapshots (E. coli is the pre-2014
    NC_000913, PTT-derived); for the 3′ metrics, consider switching to current
    RefSeq once coordinates are checked against the verified sets.
-3. **A diversity panel for 3′ accuracy and stress tests:**
-   - high GC (*Streptomyces*, *M. tuberculosis* H37Rv GCF_000195955.2);
-   - non-SD (*Bacteroides*);
+3. **A diversity panel for 3′ accuracy and stress tests.** *Started
+   2026-12-15:* the ORForise genomes (Dimonaco et al., Bioinformatics 2022;
+   `github.com/NickJD/ORForise`, `Genomes/original_ensembl_data/`, pinned at
+   commit 4ad0b0d; GPL-3.0), with Ensembl Bacteria release 46 annotations:
+   *B. subtilis* BEST7003, *C. crescentus* CB15, *M. genitalium* G37
+   (**translation table 4**: the table-4 genome for Phase 2), *P. fluorescens*
+   and *S. aureus* 502A. ORForise's sixth genome, *E. coli* K-12, is left out
+   because E. coli is already in. ORForise publishes results for 15 gene
+   callers on these genomes, so our numbers can be set beside theirs. Still
+   missing:
    - weak SD (*Synechocystis*);
-   - archaea (*Halobacterium*);
-   - **translation table 4** (a *Mycoplasma* / *Spiroplasma* genome);
+   - high GC (*Streptomyces*);
    - **translation table 25** (an SR1 / Gracilibacteria genome, if a good
-     assembly exists).
-4. **StartLink+ silver standard** for scale, used stratified only.
-5. **Stress sets:**
+     assembly exists). No benchmark found yet.
+4. **StartLink+ silver standard**, used stratified only and reported separately
+   from the verified starts (role `silver` in `sources.tsv`, metrics prefixed
+   `silver_`). StartLink-exp ships `results.zip` (same pinned commit) with
+   StartLink and StartLink+ predictions for 436 RefSeq genomes in four clades
+   (Actinobacteria, Archaea, Enterobacterales, FCB group); `fetch` reads single
+   members out of it. *Started 2026-12-15* with one genome for each gap in the
+   verified set: *Bacteroides fragilis* 638R (non-SD), *Corynebacterium
+   glutamicum* R (high GC, leaderless genes) and *Sulfolobus acidocaldarius*
+   DSM 639 (crenarchaeon, leaderless). Their sequences and annotations come
+   from NCBI. The NCBI annotation file of an assembly is replaced when NCBI
+   re-annotates it, so its checksum can stop matching; `fetch` then fails
+   loudly, and the fix is to re-pin it. Coordinates are unaffected (same
+   assembly version). There are no cyanobacteria in the set.
+5. **More experimental start sets** (gold standard; each needs extracting from
+   a paper supplement or reprocessing raw data):
+   - **UniProt/Swiss-Prot** proteins with an experimentally determined
+     initiator-Met cleavage (`ft_init_met_exp`): 1,779 bacterial and 216
+     archaeal entries, including *B. subtilis* (110), *T. thermophilus* (53),
+     *M. smegmatis* (51) and *Synechocystis* (46). This covers only proteins
+     whose Met is removed, and each protein has to be matched by exact sequence
+     to a genome of the same strain.
+   - ***Deinococcus deserti*** N-terminomics (Baudet et al. 2010): 278 starts
+     validated, 63 corrected; plus 137 corrections for *D. radiodurans* /
+     *D. geothermalis* (de Groot et al. 2014).
+   - **Proteogenomics of 46 bacteria and archaea** (Venter et al., PLoS One
+     2011): 1,336 new start sites. These are tryptic peptides, so they only
+     bound the start ("at or upstream of here"). Use them as a constraint: a
+     predicted start downstream of an observed peptide is wrong.
+   - **Mycobacteria** (Shell et al., PLoS Genet 2015): N-terminal mass
+     spectrometry for *M. tuberculosis*, plus ribosome profiling and TSS
+     mapping for *M. smegmatis*.
+   - **Initiation-stalling ribosome profiling** (Phase 5: needs a read-processing
+     pipeline; also maps internal starts): *E. coli* with three independent
+     drugs (retapamulin, Meydan et al. 2019; Onc112, Weaver et al. 2019;
+     tetracycline, Nakahigashi et al. 2016), whose consensus would give a much
+     larger *E. coli* set and a check of EcoGene; *Salmonella* (Giess et al.
+     2017, validated by N-terminal proteomics; Ribo-RET, Fijalkowski et al.
+     2023); *Haloferax volcanii* with harringtonine (Gelsinger et al. 2020,
+     PRJNA577942; 70% leaderless).
+   - Gap: no experimental start set for Bacteroidetes (non-SD). StartLink+ is
+     the stand-in.
+6. **Gene-level sets for expressed genes and sORFs (3′ only).** RiboReport
+   (Gelhausen et al. 2022; `github.com/RickGelhausen/RiboReport`): *E. coli*,
+   *Listeria monocytogenes*, *P. aeruginosa* and *Salmonella*, with every
+   annotated gene hand-labelled translated or not from Ribo-seq, plus the genes
+   seen by mass spectrometry. *M. pneumoniae* (table 4; ProTInSeq, 2024) as a
+   second table-4 genome with many small proteins, if its annotation can be
+   downloaded.
+7. **Stress sets:**
    - simulated metagenomic fragments (500 bp–5 kb, sampled from the panel);
    - codon-preserving shuffled genomes, for false positives.
+
+Reference points from other papers on the same five verified genomes (2,841
+genes): GeneLM (2025) reports Prodigal, GeneMark-HMM, Glimmer3 and three
+deep-learning start predictors. Not used: ProTISA (2008), whose start sites
+are mostly inferred by similarity to other genomes.
 
 ## Phases
 
@@ -250,8 +309,8 @@ These set the floor that any real model has to beat.
   - `startle-atg`: as above, but take the most upstream ATG if any, else
     GTG/TTG.
 - **Oracle-stop mode:** `--stops file`, so only the start choice is evaluated.
-- Add the table-4 genome to the benchmark. A table-11 run on it should show
-  fragmented genes, which is a cheap end-to-end check of table handling.
+- The table-4 genome (*M. genitalium* G37) is in the benchmark. A table-11
+  run on it should show fragmented genes, which is a cheap end-to-end check of table handling.
 - **Exit:** baselines run on E. coli and the table-4 genome. Their numbers
   bracket the problem: how far "longest ORF" is from Prodigal.
 
@@ -298,7 +357,8 @@ the contribution of each feature.
 
 ### Phase 5: broaden
 
-- Bring in the full verified-start set, the diversity panel and StartLink+.
+- Bring in the full verified-start set, the rest of the diversity panel and
+  more StartLink+ genomes (Datasets items 3–6).
 - **Translation tables in earnest:**
   - test 4 and 25 against references;
   - decide on **automatic table detection**, e.g. decode under 11 and 4 and

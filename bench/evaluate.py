@@ -2,6 +2,8 @@
 
 - 3' sensitivity / precision against the reference annotation;
 - start accuracy on verified genes, conditional on the stop being predicted;
+- the same start metrics on the silver (StartLink+) set, under a ``silver_``
+  prefix and never pooled with the verified ones;
 - signed offsets of wrong starts, in codons (positive: predicted start is
   upstream of the true one, i.e. the predicted gene is longer);
 - an error breakdown: missed reference genes and false-positive predictions,
@@ -18,7 +20,7 @@ from .reference import Reference, five_prime_of, key_of
 
 # Bump whenever the metrics change: it is passed to the Jug tasks, so cached
 # evaluations are recomputed.
-VERSION = 2
+VERSION = 3
 
 # Two genes "overlap", for the error breakdown, only if they share more than
 # this many bp. Neighbouring genes routinely overlap by a few bp (e.g. ATGA),
@@ -165,10 +167,20 @@ def evaluate(cds: list[gff.CDS], ref: Reference) -> dict:
     if ref_keys:
         m.update(error_breakdown(preds, ref))
 
-    n_ver = len(ref.verified)
+    m.update(start_metrics(preds, ref.verified, ref.seq_lengths, 'verified'))
+    m['start_acc'] = m.pop('verified_start_acc')
+    m['median_wrong_offset_codons'] = m.pop('verified_median_wrong_offset_codons')
+    m['wrong_start_offsets_codons'] = m.pop('verified_wrong_start_offsets_codons')
+    if ref.silver:
+        m.update(start_metrics(preds, ref.silver, ref.seq_lengths, 'silver'))
+    return m
+
+
+def start_metrics(preds: dict, starts: dict, seq_lengths, prefix: str) -> dict:
+    """Start accuracy against one start set, conditional on the stop being predicted."""
     found = correct = too_long = too_short = partial = 0
     offsets = []
-    for k, true5 in ref.verified.items():
+    for k, true5 in starts.items():
         c = preds.get(k)
         if c is None:
             continue
@@ -176,33 +188,33 @@ def evaluate(cds: list[gff.CDS], ref: Reference) -> dict:
         if c.start_partial:
             partial += 1
             continue
-        p5 = five_prime_of(c, ref.seq_lengths)
+        p5 = five_prime_of(c, seq_lengths)
         if p5 == true5:
             correct += 1
             continue
         off = start_offset(c.strand, p5, true5)
         if off % 3:
-            raise AssertionError(f'Predicted and verified starts for {k} are not in frame ({off} bp)')
+            raise AssertionError(f'Predicted and {prefix} starts for {k} are not in frame ({off} bp)')
         off //= 3
         offsets.append(off)
         if off > 0:
             too_long += 1     # predicted start upstream of the true one
         else:
             too_short += 1
-    m.update({
-        'n_verified': n_ver,
-        'verified_stop_found': found,
-        'verified_stop_missed': n_ver - found,
-        'verified_start_correct': correct,
-        'verified_start_too_long': too_long,
-        'verified_start_too_short': too_short,
-        'verified_start_partial': partial,
-        'start_acc': correct / found if found else float('nan'),
-        'verified_sens_3p': found / n_ver if n_ver else float('nan'),
-        'median_wrong_offset_codons': median(offsets) if offsets else float('nan'),
-        'wrong_start_offsets_codons': offsets,
-    })
-    return m
+    n = len(starts)
+    return {
+        f'n_{prefix}': n,
+        f'{prefix}_stop_found': found,
+        f'{prefix}_stop_missed': n - found,
+        f'{prefix}_start_correct': correct,
+        f'{prefix}_start_too_long': too_long,
+        f'{prefix}_start_too_short': too_short,
+        f'{prefix}_start_partial': partial,
+        f'{prefix}_start_acc': correct / found if found else float('nan'),
+        f'{prefix}_sens_3p': found / n if n else float('nan'),
+        f'{prefix}_median_wrong_offset_codons': median(offsets) if offsets else float('nan'),
+        f'{prefix}_wrong_start_offsets_codons': offsets,
+    }
 
 
 def compare(a: list[gff.CDS], b: list[gff.CDS]) -> dict:

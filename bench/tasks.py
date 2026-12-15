@@ -9,9 +9,9 @@ from . import evaluate, gff, impls, measure, paths, reference
 
 
 @TaskGenerator
-def load_reference(genome_id, genome_fna, reference_gff, verified_gff, table, code_version):
+def load_reference(genome_id, genome_fna, reference_gff, verified_gff, silver_gff, table, code_version):
     """`code_version` (reference.VERSION) is there so that changing reference.py invalidates results."""
-    return reference.load_reference(genome_id, genome_fna, reference_gff, verified_gff, table)
+    return reference.load_reference(genome_id, genome_fna, reference_gff, verified_gff, table, silver_gff)
 
 
 def _run(impl_name, version, genome_fna, table, out):

@@ -8,6 +8,10 @@ them into ``external/genomes/<genome_id>/`` and verifies the checksums.
 (e.g. Balrog's model weights): each entry is a ``.zip`` archive, unpacked into
 ``external/tools/<tool>/`` (its single top-level directory renamed ``repo``).
 
+A URL of the form ``<archive>.zip#<member>`` names one file inside a zip
+archive. Its checksum is that of the archive, which is downloaded once into
+``external/archives/`` and shared by every source that points into it.
+
 Downloading is deliberately *not* a Jug task: ``external/`` is a cache of
 outside data, filled by an explicit step (``pixi run fetch``), and the Jug
 graph only reads it (through ``timed_path``, so a re-download invalidates
@@ -40,6 +44,7 @@ ROLE_FILES = {
     'genome': 'genome.fna',        # FASTA, all replicons/contigs
     'reference': 'reference.gff',  # RefSeq-like annotation: used for 3' ends only
     'verified': 'verified.gff',    # experimentally verified starts
+    'silver': 'silver.gff',        # computationally inferred starts (StartLink+); reported separately
 }
 
 USER_AGENT = 'orf-bench/0.1 (gene-caller benchmark)'
@@ -70,6 +75,7 @@ class GenomeFiles:
     genome: Path
     reference: Path | None
     verified: Path | None
+    silver: Path | None = None
 
 
 def _read_tsv(path: Path) -> list[dict]:
@@ -106,7 +112,7 @@ def load_sources(path: Path = paths.SOURCES) -> list[Source]:
 
 
 def genome_files(genome_id: str, sources: list[Source] | None = None) -> GenomeFiles:
-    """Paths (in external/) of a genome's files; reference/verified are None if not in sources."""
+    """Paths (in external/) of a genome's files; optional roles are None if not in sources."""
     if sources is None:
         sources = load_sources()
     roles = {s.role for s in sources if s.genome_id == genome_id}
@@ -117,6 +123,7 @@ def genome_files(genome_id: str, sources: list[Source] | None = None) -> GenomeF
         genome=d / ROLE_FILES['genome'],
         reference=d / ROLE_FILES['reference'] if 'reference' in roles else None,
         verified=d / ROLE_FILES['verified'] if 'verified' in roles else None,
+        silver=d / ROLE_FILES['silver'] if 'silver' in roles else None,
     )
 
 
@@ -125,7 +132,7 @@ def missing_files(genomes: list[Genome]) -> list[Path]:
     missing = []
     for g in genomes:
         files = genome_files(g.genome_id, sources)
-        for p in (files.genome, files.reference, files.verified):
+        for p in (files.genome, files.reference, files.verified, files.silver):
             if p is not None and not p.exists():
                 missing.append(p)
     return missing
@@ -152,11 +159,38 @@ def _download(url: str, dest: Path) -> None:
         shutil.copyfileobj(r, out)
 
 
+def split_archive_url(url: str) -> tuple[str, str | None]:
+    """``'a.zip#dir/f.gff'`` -> ``('a.zip', 'dir/f.gff')``; plain URLs -> ``(url, None)``."""
+    base, sep, member = url.partition('#')
+    if not sep:
+        return url, None
+    if not base.endswith('.zip') or not member:
+        raise ValueError(f'Archive URLs must look like <archive>.zip#<member>: {url!r}')
+    return base, member
+
+
+def _fetch_archive(url: str, sha256: str, force: bool) -> Path:
+    """Download a zip archive into external/archives/ (once), verify it, return its path."""
+    dest = paths.EXTERNAL_DIR / 'archives' / f'{sha256[:16]}-{url.rsplit("/", 1)[-1]}'
+    if dest.exists() and not force and _sha256(dest) == sha256:
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    raw = dest.with_name(dest.name + '.download')
+    print(f'Downloading archive {url}', file=sys.stderr)
+    _download(url, raw)
+    digest = _sha256(raw)
+    if digest != sha256:
+        raw.unlink()
+        raise RuntimeError(f'Checksum mismatch for {url}: expected {sha256}, got {digest}')
+    os.replace(raw, dest)
+    return dest
+
+
 def fetch_source(src: Source, force: bool = False) -> Path:
     """Download one file into external/, verify its checksum, return its path.
 
-    The checksum is of the bytes as downloaded. ``.gz`` downloads are
-    decompressed after verification.
+    The checksum is of the bytes as downloaded (for an archive member, of the
+    whole archive). ``.gz`` downloads are decompressed after verification.
     """
     d = paths.external_genome_dir(src.genome_id)
     d.mkdir(parents=True, exist_ok=True)
@@ -164,24 +198,35 @@ def fetch_source(src: Source, force: bool = False) -> Path:
     stamp = dest.with_name(dest.name + '.sha256')
     if dest.exists() and not force and stamp.exists() and stamp.read_text().split()[0] == src.sha256:
         return dest
-    raw = d / (dest.name + '.download')
-    print(f'Downloading {src.genome_id}/{src.role} from {src.url}', file=sys.stderr)
-    _download(src.url, raw)
-    digest = _sha256(raw)
-    if not src.sha256:
-        print(f'  WARNING: no checksum in {paths.SOURCES.name}; got sha256 {digest} (add it to pin the file)',
-              file=sys.stderr)
-    elif digest != src.sha256:
-        raw.unlink()
-        raise RuntimeError(f'Checksum mismatch for {src.url}: expected {src.sha256}, got {digest}')
-    if src.url.endswith('.gz'):
+    base, member = split_archive_url(src.url)
+    if member is not None:
+        if not src.sha256:
+            raise RuntimeError(f'Archive source {src.url} must be pinned by checksum')
+        archive = _fetch_archive(base, src.sha256, force)
         tmp = d / (dest.name + '.tmp')
-        with gzip.open(raw, 'rb') as fin, open(tmp, 'wb') as fout:
+        with zipfile.ZipFile(archive) as z, z.open(member) as fin, open(tmp, 'wb') as fout:
             shutil.copyfileobj(fin, fout)
-        raw.unlink()
         os.replace(tmp, dest)
+        digest = src.sha256
     else:
-        os.replace(raw, dest)
+        raw = d / (dest.name + '.download')
+        print(f'Downloading {src.genome_id}/{src.role} from {src.url}', file=sys.stderr)
+        _download(src.url, raw)
+        digest = _sha256(raw)
+        if not src.sha256:
+            print(f'  WARNING: no checksum in {paths.SOURCES.name}; got sha256 {digest} (add it to pin the file)',
+                  file=sys.stderr)
+        elif digest != src.sha256:
+            raw.unlink()
+            raise RuntimeError(f'Checksum mismatch for {src.url}: expected {src.sha256}, got {digest}')
+        if src.url.endswith('.gz'):
+            tmp = d / (dest.name + '.tmp')
+            with gzip.open(raw, 'rb') as fin, open(tmp, 'wb') as fout:
+                shutil.copyfileobj(fin, fout)
+            raw.unlink()
+            os.replace(tmp, dest)
+        else:
+            os.replace(raw, dest)
     today = datetime.date.today().isoformat()
     stamp.write_text(f'{digest}\t{src.url}\tretrieved {today}\n')
     return dest
@@ -290,7 +335,7 @@ def check() -> bool:
         elif not stamp.exists() or stamp.read_text().split()[0] != s.sha256:
             print(f'STALE     {p.relative_to(paths.ROOT)} (source changed; re-fetch)')
             ok = False
-        elif not s.url.endswith('.gz') and _sha256(p) != s.sha256:
+        elif not s.url.endswith('.gz') and '#' not in s.url and _sha256(p) != s.sha256:
             print(f'MODIFIED  {p.relative_to(paths.ROOT)}')
             ok = False
         else:

@@ -263,3 +263,22 @@ def test_read_cds(tmp_path):
     (c,) = gff.read_cds(p)
     assert (c.left, c.right, c.five_prime, c.three_prime) == (2, 22, 2, 22)
     assert c.start_partial and not c.stop_partial
+
+
+def test_silver_starts_are_scored_separately(tmp_path):
+    fna = write(tmp_path, 'g.fna', f'>c1\n{CONTIG}\n')
+    vergff = write(tmp_path, 'ver.gff', gff_line('c1', 31, 39, '-', 'gene_id=m'))
+    # StartLink+ files are GTF-like: 'gene_id 1; gene_type native;'
+    silgff = write(tmp_path, 'sil.gff', gff_line('c1', 5, 22, '+', 'gene_id 1; gene_type native;'))
+    r = reference.load_reference('toy', fna, None, vergff, 11, silver_gff=silgff)
+    assert r.verified == {('c1', '-', 31): 39}
+    assert r.silver == {('c1', '+', 22): 5}
+    assert r.stats['silver_included'] == 1
+    m = evaluate([cds('c1', 11, 22, '+'), cds('c1', 31, 39, '-')], r)
+    assert m['n_verified'] == 1 and m['start_acc'] == 1.0
+    assert m['n_silver'] == 1 and m['silver_start_acc'] == 0.0
+    assert m['silver_wrong_start_offsets_codons'] == [-2]
+
+
+def test_no_silver_metrics_without_silver_set(ref):
+    assert 'n_silver' not in evaluate([cds('c1', 11, 22, '+')], ref)

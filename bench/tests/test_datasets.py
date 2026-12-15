@@ -1,3 +1,7 @@
+import hashlib
+import shutil
+import zipfile
+
 import pytest
 
 from bench import datasets, impls, paths
@@ -66,3 +70,33 @@ def test_fetch_tool_rejects_bad_checksum(tmp_path, monkeypatch):
 def test_tool_sources_are_pinned():
     for s in datasets.load_tool_sources():
         assert len(s.sha256) == 64, s.tool
+
+
+def test_split_archive_url():
+    assert datasets.split_archive_url('https://x/a.gff') == ('https://x/a.gff', None)
+    assert datasets.split_archive_url('https://x/r.zip#results/g/p.gff') == ('https://x/r.zip', 'results/g/p.gff')
+    with pytest.raises(ValueError):
+        datasets.split_archive_url('https://x/r.tar#p.gff')
+
+
+def test_fetch_archive_member(tmp_path, monkeypatch):
+    archive = tmp_path / 'src.zip'
+    with zipfile.ZipFile(archive, 'w') as z:
+        z.writestr('results/g/p.gff', 'payload\n')
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    downloads = []
+
+    def fake_download(url, dest):
+        downloads.append(url)
+        shutil.copy(archive, dest)
+
+    monkeypatch.setattr(datasets, '_download', fake_download)
+    monkeypatch.setattr(paths, 'EXTERNAL_DIR', tmp_path / 'external')
+    monkeypatch.setattr(paths, 'external_genome_dir', lambda g: tmp_path / 'external' / 'genomes' / g)
+    for g in ('g1', 'g2'):
+        src = datasets.Source(g, 'silver', 'https://x/src.zip#results/g/p.gff', digest, '')
+        assert datasets.fetch_source(src).read_text() == 'payload\n'
+    assert downloads == ['https://x/src.zip']   # the archive is downloaded once and shared
+    bad = datasets.Source('g3', 'silver', 'https://x/src.zip#results/g/p.gff', '0' * 64, '')
+    with pytest.raises(RuntimeError):
+        datasets.fetch_source(bad)
