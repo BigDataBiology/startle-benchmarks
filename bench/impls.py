@@ -144,6 +144,12 @@ IMPLS = {impl.name: impl for impl in [
 ]}
 
 
+def is_startle(name: str) -> bool:
+    """A startle variant (registered as `startle-<variant>`). These run as
+    their own Jug tasks, so that they can be invalidated apart."""
+    return name.startswith('startle-')
+
+
 def get(name: str) -> Impl:
     try:
         return IMPLS[name]

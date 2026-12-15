@@ -16,4 +16,4 @@ for g in genomes:
     fna = timed_path(str(datasets.genome_files(g.genome_id, sources).genome))
     for name in impls.BENCHMARKED:
         if g.translation_table in impls.get(name).tables:
-            timings.append(tasks.time_impl(name, versions[name], g.genome_id, fna, g.translation_table))
+            timings.append(tasks.time_task(name, versions[name], g.genome_id, fna, g.translation_table))

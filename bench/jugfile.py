@@ -42,10 +42,10 @@ for g in genomes:
         impl = impls.get(name)
         if g.translation_table not in impl.tables:
             continue
-        runs[name] = tasks.run_impl(name, versions[name], g.genome_id, fna, g.translation_table)
+        runs[name] = tasks.run_task(name, versions[name], g.genome_id, fna, g.translation_table)
         metrics.append(tasks.evaluate_run(runs[name], ref, evaluate.VERSION))
         if stops is not None and impl.oracle_stops:
-            oracle = tasks.run_impl_oracle(name, versions[name], g.genome_id, fna, g.translation_table, stops)
+            oracle = tasks.run_oracle_task(name, versions[name], g.genome_id, fna, g.translation_table, stops)
             metrics.append(tasks.evaluate_run(oracle, ref, evaluate.VERSION))
     for a, b in impls.COMPARE:
         if a in runs and b in runs:

@@ -44,22 +44,58 @@ def write_stop_list(ref, code_version):
     return str(out)
 
 
-@TaskGenerator
-def run_impl(impl_name, version, genome_id, genome_fna, table):
+def _run_full(impl_name, version, genome_id, genome_fna, table):
     out = paths.run_output(impl_name, version, genome_id)
     m = _run(impl_name, version, genome_fna, table, out)
     return {'impl': impl_name, 'version': version, 'genome_id': genome_id, 'mode': 'full',
             'gff': str(out), 'measure': m}
 
 
-@TaskGenerator
-def run_impl_oracle(impl_name, version, genome_id, genome_fna, table, stops):
+def _run_oracle(impl_name, version, genome_id, genome_fna, table, stops):
     """Oracle-stop mode: the caller gets the stops (from write_stop_list) and
     chooses only the starts."""
     out = paths.run_output(impl_name, version, genome_id, mode='oracle')
     m = _run(impl_name, version, genome_fna, table, out, stops=stops)
     return {'impl': impl_name, 'version': version, 'genome_id': genome_id, 'mode': 'oracle',
             'gff': str(out), 'measure': m}
+
+
+# Startle runs are separate Jug tasks from the other tools' (the same code,
+# under another task name), so that they can be invalidated on their own,
+# e.g. `jug invalidate --name 'run_startle*'` (full and oracle runs) or
+# `--name 'time_startle'`. Their evaluations follow, as dependent tasks.
+# Use `run_task`, `run_oracle_task` and `time_task`, which pick the task.
+
+@TaskGenerator
+def run_impl(impl_name, version, genome_id, genome_fna, table):
+    return _run_full(impl_name, version, genome_id, genome_fna, table)
+
+
+@TaskGenerator
+def run_startle(impl_name, version, genome_id, genome_fna, table):
+    return _run_full(impl_name, version, genome_id, genome_fna, table)
+
+
+@TaskGenerator
+def run_impl_oracle(impl_name, version, genome_id, genome_fna, table, stops):
+    return _run_oracle(impl_name, version, genome_id, genome_fna, table, stops)
+
+
+@TaskGenerator
+def run_startle_oracle(impl_name, version, genome_id, genome_fna, table, stops):
+    return _run_oracle(impl_name, version, genome_id, genome_fna, table, stops)
+
+
+def run_task(impl_name, version, genome_id, genome_fna, table):
+    """The full-mode run task of one implementation (see above)."""
+    task = run_startle if impls.is_startle(impl_name) else run_impl
+    return task(impl_name, version, genome_id, genome_fna, table)
+
+
+def run_oracle_task(impl_name, version, genome_id, genome_fna, table, stops):
+    """The oracle-stop run task of one implementation (see above)."""
+    task = run_startle_oracle if impls.is_startle(impl_name) else run_impl_oracle
+    return task(impl_name, version, genome_id, genome_fna, table, stops)
 
 
 @TaskGenerator
@@ -88,8 +124,7 @@ def summarize(genomes, refs, metrics, comparisons):
     return {'genomes': genome_rows, 'metrics': metrics, 'comparisons': comparisons}
 
 
-@TaskGenerator
-def time_impl(impl_name, version, genome_id, genome_fna, table, reps=3):
+def _time(impl_name, version, genome_id, genome_fna, table, reps):
     """Run `reps` times sequentially; report medians. Run with ONE worker only."""
     out = paths.timing_output(impl_name, version, genome_id)
     runs = [_run(impl_name, version, genome_fna, table, out) for _ in range(reps)]
@@ -98,3 +133,20 @@ def time_impl(impl_name, version, genome_id, genome_fna, table, reps=3):
             'cpu_s': median(r['cpu_s'] for r in runs),
             'maxrss_kib': median(r['maxrss_kib'] for r in runs),
             'wall_s_all': [r['wall_s'] for r in runs]}
+
+
+@TaskGenerator
+def time_impl(impl_name, version, genome_id, genome_fna, table, reps=3):
+    return _time(impl_name, version, genome_id, genome_fna, table, reps)
+
+
+@TaskGenerator
+def time_startle(impl_name, version, genome_id, genome_fna, table, reps=3):
+    return _time(impl_name, version, genome_id, genome_fna, table, reps)
+
+
+def time_task(impl_name, version, genome_id, genome_fna, table):
+    """The timing task of one implementation: `time_startle` for startle
+    variants, `time_impl` for the other tools."""
+    task = time_startle if impls.is_startle(impl_name) else time_impl
+    return task(impl_name, version, genome_id, genome_fna, table)

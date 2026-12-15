@@ -40,8 +40,9 @@ CI (`.github/workflows/ci.yml`) runs only `pixi run test`.
 
 **Task graph** (`bench/jugfile.py`, tasks in `bench/tasks.py`):
 1. For each genome, `load_reference` builds the reference.
-2. `run_impl` runs each implementation in `impls.BENCHMARKED` that supports the genome's translation table, and `evaluate_run` scores the output.
-   On genomes with a verified or silver set, `write_stop_list` writes the oracle-stop list (stops of all included reference genes plus the verified and silver ones; `reference.stop_list`), and `run_impl_oracle` runs each implementation with `oracle_stops=True` on it (mode `oracle`). The report shows oracle runs in their own table: only start accuracy means anything there.
+2. Each implementation in `impls.BENCHMARKED` that supports the genome's translation table is run, and `evaluate_run` scores the output.
+   On genomes with a verified or silver set, `write_stop_list` writes the oracle-stop list (stops of all included reference genes plus the verified and silver ones; `reference.stop_list`), and each implementation with `oracle_stops=True` is also run on it (mode `oracle`). The report shows oracle runs in their own table: only start accuracy means anything there.
+   Startle variants run as their own tasks (`run_startle`, `run_startle_oracle`, and `time_startle` for timing), and the other tools as `run_impl`, `run_impl_oracle` and `time_impl`. The jugfiles go through `tasks.run_task`, `tasks.run_oracle_task` and `tasks.time_task`, which pick the task. This lets startle results be redone without touching the slow tools (Balrog takes ~10 min per genome): `pixi run jug invalidate --name 'run_startle*' --jugdir generated/bench.jugdata bench/jugfile.py`. Their evaluations and the summary follow as dependent tasks. Rebuilding the binary invalidates them anyway (its hash is the version); explicit invalidation is for anything else that changes their output.
 3. The `impls.COMPARE` pairs (prodigal vs pyrodigal) go through `compare_runs` as a sanity check.
 4. `summarize` collects everything, and `bench/report.py` reads the result.
 
