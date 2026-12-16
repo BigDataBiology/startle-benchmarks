@@ -1,8 +1,8 @@
 # startle-benchmarks
 
 The benchmark for [startle](https://github.com/luispedro/startle), a gene
-predictor for microbial genomes. It compares startle with Prodigal, pyrodigal
-and Balrog: start-site accuracy against experimentally verified starts, 3′
+predictor for microbial genomes. It compares startle with Prodigal, pyrodigal,
+Balrog and deeprok: start-site accuracy against experimentally verified starts, 3′
 accuracy against reference annotations, plus time and memory. See `PLAN.md`.
 
 ## Quick start
@@ -11,6 +11,7 @@ accuracy against reference annotations, plus time and memory. See `PLAN.md`.
 git clone --recurse-submodules https://github.com/luispedro/startle-benchmarks.git
 cd startle-benchmarks
 pixi install -e balrog   # Balrog's own environment (PyTorch, MMseqs2)
+pixi install -e deeprok  # deeprok's own environment (PyTorch)
 pixi run build    # build startle (the startle/ submodule)
 pixi run fetch    # download genomes and verified starts into external/
 pixi run bench    # run the benchmark (run in several terminals for parallelism)

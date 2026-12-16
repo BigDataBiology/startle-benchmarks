@@ -41,6 +41,7 @@ Initial implementations:
 | `startle-*` | Rust variants, selected by flag | one entry per model variant |
 | `genemarks2` | GeneMarkS-2 | later; licence, manual install |
 | `balrog` | Balrog 0.5.1 (bioconda) | own pixi env (PyTorch, MMseqs2); pinned models in `external/tools/`; run single-threaded via `bench/balrog_run.py`; tables 11 and 4 |
+| `deeprok` | deeprok 0.1.3 (bioconda; Xu, Li & Shaw, bioRxiv [10.64898/2026.11.21.768321](https://doi.org/10.64898/2026.11.21.768321)) | own pixi env (PyTorch CPU); weights ship in the package; `single` mode, CPU, one thread; table 11 only; trained on 666 GTDB family representatives, so possible overlap with benchmark genomes |
 
 ## Benchmark framework
 

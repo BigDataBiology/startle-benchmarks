@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-The benchmark for **startle**, a microbial gene predictor (Rust), against Prodigal, pyrodigal and Balrog. It measures start-site accuracy against experimentally verified starts, 3′ accuracy against reference annotations, and time and memory. `PLAN.md` is the benchmark plan: principles, datasets, phases and the planned downstream benchmark. Modelling work on startle itself happens in the `startle/` git submodule, which has its own docs (`GOALS.md`, `docs/roadmap.md`).
+The benchmark for **startle**, a microbial gene predictor (Rust), against Prodigal, pyrodigal, Balrog and deeprok. It measures start-site accuracy against experimentally verified starts, 3′ accuracy against reference annotations, and time and memory. `PLAN.md` is the benchmark plan: principles, datasets, phases and the planned downstream benchmark. Modelling work on startle itself happens in the `startle/` git submodule, which has its own docs (`GOALS.md`, `docs/roadmap.md`).
 
 ## Commands
 
@@ -12,6 +12,7 @@ Everything runs through pixi (linux-64; `PYTHONPATH` is set to the repository ro
 
 ```bash
 pixi install -e balrog   # Balrog's separate environment (PyTorch, MMseqs2)
+pixi install -e deeprok  # deeprok's separate environment (PyTorch)
 pixi run build           # cargo build --release in startle/
 pixi run fetch           # download into external/ and verify checksums (python -m bench.datasets fetch [GENOME_ID ...] [--force])
 pixi run python -m bench.datasets check   # re-verify downloads
@@ -43,7 +44,7 @@ CI (`.github/workflows/ci.yml`) runs only `pixi run test`.
 1. For each genome, `load_reference` builds the reference.
 2. Each implementation in `impls.BENCHMARKED` that supports the genome's translation table is run, and `evaluate_run` scores the output.
    On genomes with a verified or silver set, `write_stop_list` writes the oracle-stop list (stops of all included reference genes plus the verified and silver ones; `reference.stop_list`), and each implementation with `oracle_stops=True` is also run on it (mode `oracle`). The report shows oracle runs in their own table: only start accuracy means anything there.
-   Startle variants run as their own tasks (`run_startle`, `run_startle_oracle`, and `time_startle` for timing), and the other tools as `run_impl`, `run_impl_oracle` and `time_impl`. The jugfiles go through `tasks.run_task`, `tasks.run_oracle_task` and `tasks.time_task`, which pick the task. This lets startle results be redone without touching the slow tools (Balrog takes ~10 min per genome): `pixi run jug invalidate --name 'run_startle*' --jugdir generated/bench.jugdata bench/jugfile.py`. Their evaluations and the summary follow as dependent tasks. Rebuilding the binary invalidates them anyway (its hash is the version); explicit invalidation is for anything else that changes their output.
+   Startle variants run as their own tasks (`run_startle`, `run_startle_oracle`, and `time_startle` for timing), and the other tools as `run_impl`, `run_impl_oracle` and `time_impl`. The jugfiles go through `tasks.run_task`, `tasks.run_oracle_task` and `tasks.time_task`, which pick the task. This lets startle results be redone without touching the slow tools (Balrog takes ~10 min per genome; deeprok, single-threaded, ~30 min): `pixi run jug invalidate --name 'run_startle*' --jugdir generated/bench.jugdata bench/jugfile.py`. Their evaluations and the summary follow as dependent tasks. Rebuilding the binary invalidates them anyway (its hash is the version); explicit invalidation is for anything else that changes their output.
 3. The `impls.COMPARE` pairs (prodigal vs pyrodigal) go through `compare_runs` as a sanity check.
 4. `summarize` collects everything, and `bench/report.py` reads the result.
 
@@ -93,6 +94,11 @@ Submodule checkouts start on a detached HEAD. To change startle:
   - `torch.hub` prompts for trust unless the hub directory already holds the repo, and importing `hubconf` writes `__pycache__` next to it.
   - bioconda's `balrog` package lacks its `mmseqs2` and `pytorch` dependencies, so `pixi.toml` lists them.
   - PyTorch 1.x needs `GLIBC_TUNABLES=glibc.rtld.execstack=2` on glibc ≥ 2.41.
+- deeprok (its own pixi environment, called directly by `impls.py` through `env` to clear `PYTHONPATH`):
+  - bioconda's `deeprok` package lacks its `pytorch` dependency, so `pixi.toml` lists it (CPU build, the versions of deeprok's `environment.yml`).
+  - It has no translation-table option and assumes table 11, so it is not run on table-4 genomes.
+  - It reports only complete genes (no partial genes at contig edges), and an input under 20 kb in all, or with < 100 confident first-pass genes, falls back to its `meta` mode (no start ranker).
+  - It is trained on 666 GTDB r232 family representatives; some benchmark genomes or their relatives may be in its training data.
 
 ## Conventions
 

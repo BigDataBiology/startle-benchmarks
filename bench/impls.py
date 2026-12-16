@@ -100,6 +100,28 @@ def _balrog_argv(genome, table, out, stops=None):
             genome, str(table), out]
 
 
+@functools.cache
+def _deeprok_version() -> str:
+    """deeprok (its model weights ship in the package) and the packages that
+    can change its output."""
+    prefix = _pixi_env_prefix('deeprok')
+    v = {pkg: _conda_version(prefix, pkg) for pkg in ('deeprok', 'pytorch', 'numpy')}
+    return f'{v["deeprok"]}+torch.{v["pytorch"]}+numpy.{v["numpy"]}'
+
+
+def _deeprok_argv(genome, table, out, stops=None):
+    """deeprok in its own pixi environment: CPU, one thread (like `pyrodigal
+    -j 1`), single mode (its default: a second decoding pass with a start
+    ranker trained on the genome). `env` clears the benchmark's PYTHONPATH."""
+    if stops is not None:
+        raise ValueError('deeprok does not support oracle-stop mode')
+    if table != 11:
+        raise ValueError('deeprok supports translation table 11 only')
+    return ['env', 'PYTHONPATH=', 'PYTHONNOUSERSITE=1', 'OMP_NUM_THREADS=1', 'MKL_NUM_THREADS=1',
+            str(Path(_pixi_env_prefix('deeprok')) / 'bin' / 'deeprok'),
+            '-i', genome, '-o', out, '-p', 'single', '--threads', '1', '--device', 'cpu']
+
+
 def _startle_version() -> str:
     """Hash of the binary: rebuilding startle invalidates its results."""
     b = paths.STARTLE_BIN
@@ -136,6 +158,9 @@ IMPLS = {impl.name: impl for impl in [
     Impl('pyrodigal', _pyrodigal_argv, _pyrodigal_version),
     # Runs in the `balrog` pixi environment, through bench/balrog_run.py.
     Impl('balrog', _balrog_argv, _balrog_version, tables=frozenset({11, 4})),
+    # Runs in the `deeprok` pixi environment. Table 11 only: 0.1.3 has no
+    # translation-table option and does not support table 4.
+    Impl('deeprok', _deeprok_argv, _deeprok_version, tables=frozenset({11})),
     # Phase 2 baselines: most upstream start / most upstream ATG per ORF,
     # overlaps resolved greedily by length (in oracle-stop mode: the start
     # rule alone, one gene per given stop).
@@ -162,7 +187,7 @@ def get(name: str) -> Impl:
 
 
 # Implementations run by the benchmark (jugfile.py and jug_timing.py).
-BENCHMARKED = ['prodigal', 'pyrodigal', 'balrog', 'startle-longest', 'startle-atg', 'startle-coding',
+BENCHMARKED = ['prodigal', 'pyrodigal', 'balrog', 'deeprok', 'startle-longest', 'startle-atg', 'startle-coding',
                'startle-coding-start', 'startle-coding-start-context']
 
 # Pairs whose predictions should agree; reported as a sanity check.

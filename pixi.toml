@@ -29,8 +29,18 @@ pytorch-cpu = "*"
 # NumPy >= 2.4 rejects float() of a 1-element array, which Balrog's scripts do.
 numpy = "<2.4"
 
+# deeprok (bioRxiv 10.64898/2026.11.21.768321): bioconda's noarch package does
+# not depend on PyTorch, so it is listed here; versions as in deeprok 0.1.3's
+# environment.yml (CPU build). bench/impls.py calls it in this environment.
+[feature.deeprok.dependencies]
+deeprok = "0.1.3.*"
+python = "3.12.*"
+pytorch-cpu = "2.14.1.*"
+numpy = "2.5.4.*"
+
 [environments]
 balrog = { features = ["balrog"], no-default-feature = true }
+deeprok = { features = ["deeprok"], no-default-feature = true }
 
 [tasks]
 # startle/ is a git submodule; `git submodule update --init` if it is empty.
