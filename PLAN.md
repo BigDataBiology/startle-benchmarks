@@ -563,8 +563,14 @@ Enterobacterales, Asgard archaea: likely mistakes of its rule), and up to
 Izemoplasmatales, the rest of Gracilibacteria, Paceibacteria,
 Saccharimonadia: 1,648). Union: 23,236 MAGs, 50.9 Gbp. SPIRE's metadata
 gives CheckM2's own table call for every MAG, so startle's `-g auto` can be
-compared with it directly. MAG FASTA download not yet set up (no per-MAG URL
-pattern found on the downloads page). Truth for the alt-code MAGs is
+compared with it directly. MAG FASTA: `https://spire.embl.de/download_file/<genome_id>`
+gives `<genome_id>.fa.gz` (linked from the sample pages; HEAD gives
+Content-Length, Last-Modified and an ETag, but SPIRE publishes no checksums,
+so pin SHA-256s on first download). The API (`/api/v1`, OpenAPI spec at
+`/api/v1/openapi.json`) serves only study and sample metadata (environment,
+platform, assembly and binning statistics; `samples?has=mags&format=tsv`,
+10,000 rows a page, 120 requests a minute), which can stratify the panels by
+habitat through the MAGs' `derived_from_sample`. Not downloaded yet. Truth for the alt-code MAGs is
 lineage-based only; CheckM2 calls 11 for all 53 MAGs of Mycoplasmatales genus
 UBA3375, which needs an independent check (Codetta).
 

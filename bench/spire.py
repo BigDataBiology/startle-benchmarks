@@ -37,6 +37,9 @@ import polars as pl
 from . import datasets, paths
 
 GENOME_METADATA = 'spire_v1_genome_metadata.tsv.gz'
+# One MAG as gzipped FASTA (`<genome_id>.fa.gz`), as linked from SPIRE's sample
+# pages. SPIRE publishes no checksums for these.
+MAG_URL = 'https://spire.embl.de/download_file/{genome_id}'
 RANKS = ('domain', 'phylum', 'class', 'order', 'family', 'genus', 'species')
 ROLES = ('alt_code', 'near')
 PANELS = ('C', 'D', 'alt_code', 'checkm2_4_elsewhere', 'near')
