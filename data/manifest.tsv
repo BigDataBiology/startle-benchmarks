@@ -4,11 +4,21 @@ mtb_h37rv	Mycobacterium tuberculosis H37Rv	Bacteria	11	SD+leaderless	yes	high GC
 rden_och114	Roseobacter denitrificans OCh 114	Bacteria	11	SD	yes	chromosome and 4 plasmids
 hsal_r1	Halobacterium salinarum R1	Archaea	11	leaderless	yes	high GC; chromosome and 4 plasmids
 npha_dsm2160	Natronomonas pharaonis DSM 2160	Archaea	11	leaderless	yes	high GC; chromosome and 2 plasmids
+synech_6803	Synechocystis sp. PCC 6803	Bacteria	11	weak-SD	yes	Hadjeras et al. (Nat Commun 2026) non-tryptic MS-confirmed N-terminal starts; chromosome and 4 plasmids
 bsub_best7003	Bacillus subtilis BEST7003	Bacteria	11	SD	no	ORForise genome (Ensembl Bacteria ASM52304v1); 168-derived
 ccre_cb15	Caulobacter crescentus CB15	Bacteria	11	SD+leaderless	no	ORForise genome (Ensembl Bacteria ASM690v1); high GC
 mgen_g37	Mycoplasma genitalium G37	Bacteria	4	SD	no	ORForise genome (Ensembl Bacteria ASM2732v1); translation table 4 (TGA = Trp)
 pflu_asm73042	Pseudomonas fluorescens	Bacteria	11	SD	no	ORForise genome (Ensembl Bacteria ASM73042v1)
 saur_502a	Staphylococcus aureus 502A	Bacteria	11	SD	no	ORForise genome (Ensembl Bacteria ASM59796v1); low GC; chromosome and 1 plasmid
+cjej_nctc11168	Campylobacter jejuni NCTC 11168	Bacteria	11	SD	no	CampyBrowse / RIBOBASE (Froschauer et al., Nat Commun 2025); low GC (~31%); Ribo-seq curated 3-prime reference
 bfra_638r	Bacteroides fragilis 638R	Bacteria	11	non-SD	no	StartLink+ silver starts; RefSeq GCF_000210835.1
+pgin_w83	Porphyromonas gingivalis W83	Bacteria	11	non-SD	no	StartLink+ silver starts; RefSeq GCF_000007585.1; Bacteroidota
+gfor_kt0803	Gramella forsetii KT0803	Bacteria	11	non-SD	no	StartLink+ silver starts; RefSeq GCF_000060345.1; low GC (~37%); Flavobacteriia
+fpsy_fpg3	Flavobacterium psychrophilum FPG3	Bacteria	11	non-SD	no	StartLink+ silver starts; RefSeq GCF_000754405.1; low GC (~33%); Flavobacteriia
 cglu_r	Corynebacterium glutamicum R	Bacteria	11	SD+leaderless	no	StartLink+ silver starts; RefSeq GCF_000010225.1; high GC
+tbis_dsm43833	Thermobispora bispora DSM 43833	Bacteria	11	SD+leaderless	no	StartLink+ silver starts; RefSeq GCF_000092645.1; very high GC (~72%); Streptosporangiales
+baph_jf99	Buchnera aphidicola JF99	Bacteria	11	SD	no	StartLink+ silver starts; RefSeq GCF_000183285.1; ultra-low GC (~26%); endosymbiont
 saci_dsm639	Sulfolobus acidocaldarius DSM 639	Archaea	11	leaderless	no	StartLink+ silver starts; RefSeq GCF_000012285.1; crenarchaeon
+acam_sy1	Aeropyrum camini SY1	Archaea	11	SD+leaderless	no	StartLink+ silver starts; RefSeq GCF_000591035.1; crenarchaeon; heavy TTG starts (~41%)
+paby_ge5	Pyrococcus abyssi GE5	Archaea	11	SD	no	StartLink+ silver starts; RefSeq GCF_000195935.2; Thermococcales euryarchaeon
+mpal_sanae	Methanocella paludicola SANAE	Archaea	11	SD+leaderless	no	StartLink+ silver starts; RefSeq GCF_000011005.1; methanogenic euryarchaeon

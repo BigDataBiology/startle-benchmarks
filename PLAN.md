@@ -85,10 +85,13 @@ class (SD / weak-SD / non-SD / leaderless) and translation table.
    (**translation table 4**: the table-4 genome for Phase 2), *P. fluorescens*
    and *S. aureus* 502A. ORForise's sixth genome, *E. coli* K-12, is left out
    because E. coli is already in. ORForise publishes results for 15 gene
-   callers on these genomes, so our numbers can be set beside theirs. Still
-   missing:
-   - weak SD (*Synechocystis*);
-   - high GC (*Streptomyces*);
+   callers on these genomes, so our numbers can be set beside theirs.
+   *Added 2026-12-17:* *Campylobacter jejuni* NCTC 11168 (low GC ~31%;
+   Froschauer et al., *Nat. Commun.* 2025, `10.1038/s41467-025-58329-w`;
+   RIBOBASE CampyBrowse Ribo-seq curated annotation).
+   Weak SD (*Synechocystis*) is now covered by a verified-start genome (item 5),
+   and very high GC (>70% Actinobacteria) by *Thermobispora bispora* (72.4% GC,
+   item 4). Still missing:
    - **translation table 25** (an SR1 / Gracilibacteria genome, if a good
      assembly exists). No benchmark found yet.
 4. **StartLink+ silver standard**, used stratified only and reported separately
@@ -96,49 +99,96 @@ class (SD / weak-SD / non-SD / leaderless) and translation table.
    `silver_`). StartLink-exp ships `results.zip` (same pinned commit) with
    StartLink and StartLink+ predictions for 436 RefSeq genomes in four clades
    (Actinobacteria, Archaea, Enterobacterales, FCB group); `fetch` reads single
-   members out of it. *Started 2026-12-15* with one genome for each gap in the
-   verified set: *Bacteroides fragilis* 638R (non-SD), *Corynebacterium
-   glutamicum* R (high GC, leaderless genes) and *Sulfolobus acidocaldarius*
-   DSM 639 (crenarchaeon, leaderless). Their sequences and annotations come
-   from NCBI. The NCBI annotation file of an assembly is replaced when NCBI
-   re-annotates it, so its checksum can stop matching; `fetch` then fails
-   loudly, and the fix is to re-pin it. Coordinates are unaffected (same
-   assembly version). There are no cyanobacteria in the set.
+   members out of it. *Started 2026-12-15* with three genomes (`bfra_638r`,
+   `cglu_r`, `saci_dsm639`); *expanded 2026-12-17* to **11 complete genomes**
+   across all four clades (~17,800 silver starts):
+   - **FCB / non-SD (4):** *Bacteroides fragilis* 638R (43% GC),
+     *Porphyromonas gingivalis* W83 (48% GC), *Gramella forsetii* KT0803
+     (37% GC), *Flavobacterium psychrophilum* FPG3 (33% GC);
+   - **Archaea (4):** *Sulfolobus acidocaldarius* DSM 639 (36% GC, leaderless),
+     *Aeropyrum camini* SY1 (57% GC, crenarchaeon with ~41% TTG starts),
+     *Pyrococcus abyssi* GE5 (45% GC, Thermococcales, SD),
+     *Methanocella paludicola* SANAE (55% GC, methanogen, SD+leaderless);
+   - **Actinobacteria (2):** *Corynebacterium glutamicum* R (54% GC),
+     *Thermobispora bispora* DSM 43833 (72.4% GC, Streptosporangiales);
+   - **Enterobacterales (1):** *Buchnera aphidicola* JF99 (26.3% GC,
+     ultra-low-GC endosymbiont).
+   Their sequences and annotations come from NCBI. The NCBI annotation file of
+   an assembly is replaced when NCBI re-annotates it, so its checksum can stop
+   matching; `fetch` then fails loudly, and the fix is to re-pin it.
+   Coordinates are unaffected (same assembly version). There are no
+   cyanobacteria in the set.
 5. **More experimental start sets** (gold standard; each needs extracting from
    a paper supplement or reprocessing raw data):
+   - ***Synechocystis* sp. PCC 6803** (*added 2026-12-17*, fills the weak-SD
+     cyanobacterium gap): Hadjeras, Ahrens, Hess et al. (*Nat. Commun.* Nov
+     2026, `10.1038/s41467-026-79174-5`, CC-BY), TIS/TTS-Ribo-seq and
+     proteogenomics. Supplementary Data 1 (`Table S2`) marks 1,188 genes with
+     MS-confirmed non-tryptic N-terminal peptides (excluding preceding K/R
+     cleavage), yielding **1,182 clean verified starts** (including 81 start
+     corrections relative to Kazusa), extracted deterministically at fetch time
+     via `#extract=synech_6803_nterm` (`bench/extractors.py`); genome and
+     RefSeq snapshot pinned from RIBOBASE (`synechocystisbrowsepublic`).
+   - **TRAINSPOTTER (*E. coli*)** (Van Damme lab, *Nucleic Acids Res.* 2026,
+     `10.1093/nar/gkag587`): deformylation-assisted N-terminomics (fMet-COFRADIC)
+     profiling >1,000 nascent formylated N-termini — an orthogonal biochemical
+     check on both EcoGene and Ribo-RET. (Supplement currently behind publisher
+     / PMC web gates; add if mirrored on an open archive.)
    - **UniProt/Swiss-Prot** proteins with an experimentally determined
      initiator-Met cleavage (`ft_init_met_exp`): 1,779 bacterial and 216
-     archaeal entries, including *B. subtilis* (110), *T. thermophilus* (53),
-     *M. smegmatis* (51) and *Synechocystis* (46). This covers only proteins
-     whose Met is removed, and each protein has to be matched by exact sequence
-     to a genome of the same strain.
-   - ***Deinococcus deserti*** N-terminomics (Baudet et al. 2010): 278 starts
-     validated, 63 corrected; plus 137 corrections for *D. radiodurans* /
+     archaeal entries, including *B. subtilis* (107), *M. smegmatis* (51),
+     *T. thermophilus* (46), *Synechocystis* (45) and *Haloarcula marismortui*
+     (42). Covers only proteins whose Met is removed, and each protein has to be
+     matched by exact sequence to a genome of the same strain; live UniProt REST
+     queries drift between releases, so pin a versioned release snapshot.
+   - ***Aeropyrum pernix* K1** N-terminal proteomics (Yamazaki et al., *MCP*
+     2006): hyperthermophilic crenarchaeon with predominant TTG starts (used in
+     Prodigal 2010 and GeneMarkS-2; absent from StartLink-exp).
+   - ***Deinococcus deserti*** N-terminomics (Baudet et al., *MCP* 2010): 278
+     starts validated, 63 corrected; plus 137 corrections for *D. radiodurans* /
      *D. geothermalis* (de Groot et al. 2014).
-   - **Proteogenomics of 46 bacteria and archaea** (Venter et al., PLoS One
+   - ***Mycobacterium smegmatis*** TMPP N-terminomics (Gallien et al., *Genome
+     Res.* 2009: 443 N-termini, 19% start-correction rate) and Shell et al.
+     (*PLoS Genet.* 2015: *M. tuberculosis* N-terminal MS, *M. smegmatis*
+     Ribo-seq + TSS).
+   - ***Listeria monocytogenes*** COFRADIC N-terminomics (Impens et al., *Nat.
+     Microbiol.* 2017) and ***Haloferax volcanii*** ArcPP (Schulze et al., *Nat.
+     Commun.* 2020: aggregated MS covering >75% of the proteome with N-terminal
+     acetylation/processing).
+   - **Proteogenomics of 46 bacteria and archaea** (Venter et al., *PLoS One*
      2011): 1,336 new start sites. These are tryptic peptides, so they only
      bound the start ("at or upstream of here"). Use them as a constraint: a
      predicted start downstream of an observed peptide is wrong.
-   - **Mycobacteria** (Shell et al., PLoS Genet 2015): N-terminal mass
-     spectrometry for *M. tuberculosis*, plus ribosome profiling and TSS
-     mapping for *M. smegmatis*.
    - **Initiation-stalling ribosome profiling** (Phase 5: needs a read-processing
      pipeline; also maps internal starts): *E. coli* with three independent
      drugs (retapamulin, Meydan et al. 2019; Onc112, Weaver et al. 2019;
      tetracycline, Nakahigashi et al. 2016), whose consensus would give a much
      larger *E. coli* set and a check of EcoGene; *Salmonella* (Giess et al.
-     2017, validated by N-terminal proteomics; Ribo-RET, Fijalkowski et al.
-     2023); *Haloferax volcanii* with harringtonine (Gelsinger et al. 2020,
-     PRJNA577942; 70% leaderless).
-   - Gap: no experimental start set for Bacteroidetes (non-SD). StartLink+ is
-     the stand-in.
-6. **Gene-level sets for expressed genes and sORFs (3′ only).** RiboReport
+     2017, validated by N-terminal proteomics; Ribo-RET, Fijalkowski et al. 2023,
+     *mBio* 2024); *M. tuberculosis* Ribo-RET (Smith, Wade, Shell et al.,
+     *eLife* 2022, `10.7554/eLife.73980`; `elife-73980-supp1-v3.xlsx` on eLife
+     CDN); *S. aureus* Ribo-RET (Kohl, Marzi et al., *Nat. Commun.* 2026,
+     `10.1038/s41467-026-69079-8`; supplement lists novel sORFs only, full TIS
+     needs raw reads); *C. jejuni* TIS(Ret)/TIS(Onc) (Froschauer et al., *Nat.
+     Commun.* 2025, GEO GSE208756); *Haloferax volcanii* with harringtonine
+     (Gelsinger et al. 2020, PRJNA577942; 70% leaderless).
+   - **Aggregators:** **RIBOBASE** (`bioinf.uni-freiburg.de/~ribobase/`, DFG SPP
+     2002: *Synechocystis*, *C. jejuni*, *Salmonella*, *S. meliloti*, *E. coli*,
+     *M. tuberculosis*, *H. volcanii*, *M. mazei*) and **RiboMicrobe** (38
+     prokaryotic species with standardized Ribo-seq + RNA-seq + MS).
+   - **Gap:** still no experimental TIS-Ribo-seq or large N-terminomics start
+     set for Bacteroidota (non-SD; *Flavobacterium johnsoniae* Baez et al. 2019
+     and *Bacteroides thetaiotaomicron* Sberro et al. 2019 have elongating
+     Ribo-seq only). Four StartLink+ FCB genomes (item 4) and the population
+     "bronze" constraints below are the stand-ins.
+6. **Gene-level sets for expressed genes and sORFs (3′ recall only).** RiboReport
    (Gelhausen et al. 2022; `github.com/RickGelhausen/RiboReport`): *E. coli*,
    *Listeria monocytogenes*, *P. aeruginosa* and *Salmonella*, with every
-   annotated gene hand-labelled translated or not from Ribo-seq, plus the genes
-   seen by mass spectrometry. *M. pneumoniae* (table 4; ProTInSeq, 2024) as a
-   second table-4 genome with many small proteins, if its annotation can be
-   downloaded.
+   annotated gene hand-labelled `expr=+` or `expr=-` from Ribo-seq (plus MS
+   GFFs); score sensitivity on `expr=+` rather than precision (unexpressed
+   genes in one condition are not false positives). *Sinorhizobium meliloti*
+   (Hadjeras et al., *microLife* 2023, RIBOBASE) and *M. pneumoniae* (table 4;
+   ProTInSeq, 2024) as additional small-protein / table-4 sets.
 7. **Stress sets:**
    - simulated metagenomic fragments (500 bp–5 kb, sampled from the panel);
    - codon-preserving shuffled genomes, for false positives.

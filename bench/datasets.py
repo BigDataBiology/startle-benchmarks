@@ -9,8 +9,10 @@ them into ``external/genomes/<genome_id>/`` and verifies the checksums.
 ``external/tools/<tool>/`` (its single top-level directory renamed ``repo``).
 
 A URL of the form ``<archive>.zip#<member>`` names one file inside a zip
-archive. Its checksum is that of the archive, which is downloaded once into
-``external/archives/`` and shared by every source that points into it.
+archive. A URL of the form ``<url>#extract=<name>`` downloads the raw file and
+converts it to GFF3 using a registered extractor in ``bench.extractors``. In
+both cases the checksum is that of the downloaded file, which is cached once in
+``external/archives/``.
 
 Downloading is deliberately *not* a Jug task: ``external/`` is a cache of
 outside data, filled by an explicit step (``pixi run fetch``), and the Jug
@@ -37,7 +39,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import paths
+from . import extractors, paths
 
 # File name in external/genomes/<id>/ for each role in sources.tsv.
 ROLE_FILES = {
@@ -159,6 +161,16 @@ def _download(url: str, dest: Path) -> None:
         shutil.copyfileobj(r, out)
 
 
+def split_extractor_url(url: str) -> tuple[str, str | None]:
+    """``'a.xlsx#extract=foo'`` -> ``('a.xlsx', 'foo')``; other URLs -> ``(url, None)``."""
+    base, sep, frag = url.partition('#extract=')
+    if not sep:
+        return url, None
+    if not frag or frag not in extractors.EXTRACTORS:
+        raise ValueError(f'Unknown or empty extractor in URL: {url!r}')
+    return base, frag
+
+
 def split_archive_url(url: str) -> tuple[str, str | None]:
     """``'a.zip#dir/f.gff'`` -> ``('a.zip', 'dir/f.gff')``; plain URLs -> ``(url, None)``."""
     base, sep, member = url.partition('#')
@@ -198,35 +210,45 @@ def fetch_source(src: Source, force: bool = False) -> Path:
     stamp = dest.with_name(dest.name + '.sha256')
     if dest.exists() and not force and stamp.exists() and stamp.read_text().split()[0] == src.sha256:
         return dest
-    base, member = split_archive_url(src.url)
-    if member is not None:
+    ext_base, extractor = split_extractor_url(src.url)
+    if extractor is not None:
         if not src.sha256:
-            raise RuntimeError(f'Archive source {src.url} must be pinned by checksum')
-        archive = _fetch_archive(base, src.sha256, force)
+            raise RuntimeError(f'Extractor source {src.url} must be pinned by checksum')
+        raw_cached = _fetch_archive(ext_base, src.sha256, force)
         tmp = d / (dest.name + '.tmp')
-        with zipfile.ZipFile(archive) as z, z.open(member) as fin, open(tmp, 'wb') as fout:
-            shutil.copyfileobj(fin, fout)
+        extractors.run(extractor, raw_cached, tmp)
         os.replace(tmp, dest)
         digest = src.sha256
     else:
-        raw = d / (dest.name + '.download')
-        print(f'Downloading {src.genome_id}/{src.role} from {src.url}', file=sys.stderr)
-        _download(src.url, raw)
-        digest = _sha256(raw)
-        if not src.sha256:
-            print(f'  WARNING: no checksum in {paths.SOURCES.name}; got sha256 {digest} (add it to pin the file)',
-                  file=sys.stderr)
-        elif digest != src.sha256:
-            raw.unlink()
-            raise RuntimeError(f'Checksum mismatch for {src.url}: expected {src.sha256}, got {digest}')
-        if src.url.endswith('.gz'):
+        base, member = split_archive_url(src.url)
+        if member is not None:
+            if not src.sha256:
+                raise RuntimeError(f'Archive source {src.url} must be pinned by checksum')
+            archive = _fetch_archive(base, src.sha256, force)
             tmp = d / (dest.name + '.tmp')
-            with gzip.open(raw, 'rb') as fin, open(tmp, 'wb') as fout:
+            with zipfile.ZipFile(archive) as z, z.open(member) as fin, open(tmp, 'wb') as fout:
                 shutil.copyfileobj(fin, fout)
-            raw.unlink()
             os.replace(tmp, dest)
+            digest = src.sha256
         else:
-            os.replace(raw, dest)
+            raw = d / (dest.name + '.download')
+            print(f'Downloading {src.genome_id}/{src.role} from {src.url}', file=sys.stderr)
+            _download(src.url, raw)
+            digest = _sha256(raw)
+            if not src.sha256:
+                print(f'  WARNING: no checksum in {paths.SOURCES.name}; got sha256 {digest} (add it to pin the file)',
+                      file=sys.stderr)
+            elif digest != src.sha256:
+                raw.unlink()
+                raise RuntimeError(f'Checksum mismatch for {src.url}: expected {src.sha256}, got {digest}')
+            if src.url.endswith('.gz'):
+                tmp = d / (dest.name + '.tmp')
+                with gzip.open(raw, 'rb') as fin, open(tmp, 'wb') as fout:
+                    shutil.copyfileobj(fin, fout)
+                raw.unlink()
+                os.replace(tmp, dest)
+            else:
+                os.replace(raw, dest)
     today = datetime.date.today().isoformat()
     stamp.write_text(f'{digest}\t{src.url}\tretrieved {today}\n')
     return dest

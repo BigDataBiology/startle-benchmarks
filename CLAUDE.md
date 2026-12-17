@@ -35,7 +35,7 @@ CI (`.github/workflows/ci.yml`) runs only `pixi run test`.
   - `sources.tsv` gives the pinned URL, SHA-256 and provenance of each file, by role (`genome`, `reference`, `verified`, `silver`);
   - `tool_sources.tsv` does the same for tool data, such as Balrog's model weights.
   Downloadable tables are pinned there, never copied into `data/`.
-- `external/` holds the downloads (`genomes/<id>/`, `tools/<tool>/`, `archives/`). The benchmark only reads it, and `pixi run fetch` re-creates it. A source URL of the form `<archive>.zip#<member>` names one file inside a zip, which is downloaded once into `archives/`.
+- `external/` holds the downloads (`genomes/<id>/`, `tools/<tool>/`, `archives/`). The benchmark only reads it, and `pixi run fetch` re-creates it. A source URL of the form `<archive>.zip#<member>` names one file inside a zip, and `<url>#extract=<name>` converts a downloaded supplementary file to GFF3 via `bench/extractors.py`; in both cases the downloaded file is verified by checksum and cached once in `archives/`.
 - `generated/` holds all benchmark output (Jug stores, gene calls, reports). Only the benchmark writes there, plus `bench/quickscore.py` in its own `generated/quickscore/`, and `pixi run bench` re-creates it. Run outputs go to `runs/<mode>/<impl>/<version>/<genome>.gff`, named from every task argument so that parallel workers never collide.
 - `external/` and `generated/` can each be a symlink to another disk.
 - Downloads are deliberately not Jug tasks. The jugfile reads inputs through `timed_path`, so a re-download invalidates downstream tasks.
