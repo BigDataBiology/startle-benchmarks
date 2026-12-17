@@ -1,0 +1,5 @@
+collection	file	url	sha256	provenance
+spire	README	https://black.embl.de/~fullam/spire/metadata/README	d1b49413ff7e11d2caf1260a3becac6169af684bed7cb3f3d3770cd670503ed2	SPIRE v01 (Schmidt et al., Nucleic Acids Res. 2024, 10.1093/nar/gkad943), 2023-09: description of the metadata tables
+spire	spire_v1_genome_metadata.tsv.gz	https://black.embl.de/~fullam/spire/metadata/spire_v1_genome_metadata.tsv.gz	f73582647c6385b0d187919b8d34ffd67a87ca2cefbb78fe05ab1b50b2d9458d	SPIRE v01: one row per medium+ quality MAG (1,158,553): cluster, size, CheckM2 completeness, contamination and translation table, GUNC, GTDB-Tk taxonomy, BioSample
+spire	spire_v1_cluster_metadata.tsv.gz	https://black.embl.de/~fullam/spire/metadata/spire_v1_cluster_metadata.tsv.gz	c4b1aa91d9610f8425d7f65c0e6ae1ccdc16a37b0016eb7a23bc7c8f692e9c66	SPIRE v01: species clusters (proGenomes3 specI or de novo 95% ANI), sizes and consensus taxonomy
+spire	spire_v1_representatives.tsv.gz	https://black.embl.de/~fullam/spire/representatives/spire_v1_representatives.tsv.gz	fc46869b407bae380383622200e62a53e610a97d29a3a64591b4a6e126e742d9	SPIRE v01: representative genome of each cluster

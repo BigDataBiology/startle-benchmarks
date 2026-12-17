@@ -17,6 +17,7 @@ pandas = ">=2.2"
 pytest = ">=8"
 rust = ">=1.85"
 time = ">=1.10,<2"
+polars = ">=2.2.0,<3"
 
 # Balrog runs its network through `python` (with PyTorch) and `mmseqs` found on
 # PATH. Kept in its own environment so the default one does not carry PyTorch;
@@ -53,6 +54,8 @@ status = "jug status --jugdir generated/bench.jugdata bench/jugfile.py"
 # Timing runs: separate jugfile and jugdir, run with a single worker only.
 time = { cmd = "jug execute --jugdir generated/timing.jugdata bench/jug_timing.py", depends-on = ["build"] }
 report = "python -m bench.report"
+# Choose the SPIRE MAGs for the scale panels (writes data/spire_selection.tsv; downloads no MAG).
+spire-select = "python -m bench.spire select"
 # Score any startle binary outside Jug (a dev loop; see bench/quickscore.py).
 quickscore = "python -m bench.quickscore"
 test-py = "pytest bench/tests"

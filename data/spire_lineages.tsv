@@ -1,0 +1,10 @@
+rank	taxon	role	expected_table	note
+order	Mycoplasmatales	alt_code	4	TGA = Trp (Mycoplasma, Spiroplasma, Ureaplasma, ...). CheckM2 calls 11 for all 53 SPIRE MAGs of genus UBA3375 and 4 for the rest: check UBA3375 independently (Codetta)
+order	Absconditabacterales	alt_code	25	SR1: TGA = Gly (Campbell et al., PNAS 2013). Same stops as table 4; CheckM2 calls 4 for all 1,015 SPIRE MAGs
+order	BD1-5	alt_code	25	Gracilibacteria / GN02 (Rinke et al., Nature 2013; Hanke et al., Front. Microbiol. 2014): TGA = Gly. GTDB puts it in class JAEDAM01, beside Absconditabacterales; CheckM2 calls 4 for all 538 SPIRE MAGs
+order	Acholeplasmatales	near	11	Mollicutes that keep TGA as a stop
+order	RF39	near	11	gut Bacilli with reduced genomes, related to Mollicutes
+order	Izemoplasmatales	near	11	Mollicutes-related
+class	Gracilibacteria	near	11	the rest of GTDB's Gracilibacteria (Peribacterales, UBA1369, ...): CheckM2 calls 11 except 2 MAGs of order GCA-2401425
+class	Paceibacteria	near	11	CPR: small, reduced genomes
+class	Saccharimonadia	near	11	CPR: small, reduced genomes

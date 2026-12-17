@@ -29,6 +29,12 @@ GENERATED_DIR = ROOT / 'generated'
 MANIFEST = DATA_DIR / 'manifest.tsv'
 SOURCES = DATA_DIR / 'sources.tsv'
 TOOL_SOURCES = DATA_DIR / 'tool_sources.tsv'
+# Genome collections (MAG catalogues): pinned metadata tables, the lineages
+# that the SPIRE selection treats specially, and the selection itself (made
+# by `python -m bench.spire select`, deterministic, kept in git).
+COLLECTION_SOURCES = DATA_DIR / 'collection_sources.tsv'
+SPIRE_LINEAGES = DATA_DIR / 'spire_lineages.tsv'
+SPIRE_SELECTION = DATA_DIR / 'spire_selection.tsv'
 
 # The startle repository, as a git submodule.
 STARTLE_DIR = ROOT / 'startle'
@@ -42,6 +48,11 @@ def external_genome_dir(genome_id: str) -> Path:
 def external_tool_dir(tool: str) -> Path:
     """Downloaded data a gene caller needs (e.g. model weights); see TOOL_SOURCES."""
     return EXTERNAL_DIR / 'tools' / tool
+
+
+def external_collection_dir(collection: str) -> Path:
+    """Downloaded metadata of a genome collection; see COLLECTION_SOURCES."""
+    return EXTERNAL_DIR / 'collections' / collection
 
 
 def _safe(s: str) -> str:

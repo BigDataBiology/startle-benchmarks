@@ -551,6 +551,23 @@ panels have no gene-level truth. They are for:
   in archaea and the table-4 clades (Mycoplasmatota). GTDB representatives
   include MAG-derived species, which reach CPR and DPANN; proGenomes is
   mostly isolates. Sequencing technology is recorded, not sampled on.
+*Selection started 2026-12-18:* `bench/spire.py` (`pixi run spire-select`)
+writes `data/spire_selection.tsv` from SPIRE v01's metadata (pinned in
+`data/collection_sources.tsv`): panels C and D below, plus three sets for
+**translation-table detection**: every MAG of the lineages
+`data/spire_lineages.tsv` marks `alt_code` (Mycoplasmatales, table 4;
+Absconditabacterales / SR1 and BD1-5 / Gracilibacteria, table 25: 2,206
+MAGs), every other MAG CheckM2 put in table 4 (112, e.g. Coriobacteriales,
+Enterobacterales, Asgard archaea: likely mistakes of its rule), and up to
+300 MAGs of each related table-11 lineage (Acholeplasmatales, RF39,
+Izemoplasmatales, the rest of Gracilibacteria, Paceibacteria,
+Saccharimonadia: 1,648). Union: 23,236 MAGs, 50.9 Gbp. SPIRE's metadata
+gives CheckM2's own table call for every MAG, so startle's `-g auto` can be
+compared with it directly. MAG FASTA download not yet set up (no per-MAG URL
+pattern found on the downloads page). Truth for the alt-code MAGs is
+lineage-based only; CheckM2 calls 11 for all 53 MAGs of Mycoplasmatales genus
+UBA3375, which needs an independent check (Codetta).
+
 - **C. 10,000 random MAGs from SPIRE.** The distribution users actually see:
   dominated by common species, habitats and quality levels as they occur.
   SPIRE is almost all Illumina, so C has a long-read companion, **C-LR**:

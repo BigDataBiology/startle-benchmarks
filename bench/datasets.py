@@ -4,6 +4,10 @@
 genome, the URL and SHA-256 of every file to download. ``fetch`` downloads
 them into ``external/genomes/<genome_id>/`` and verifies the checksums.
 
+``data/collection_sources.tsv`` pins the metadata tables of genome
+collections (MAG catalogues such as SPIRE), kept as downloaded (still
+compressed) in ``external/collections/<collection>/<file>``.
+
 ``data/tool_sources.tsv`` does the same for data that gene callers need
 (e.g. Balrog's model weights): each entry is a ``.zip`` archive, unpacked into
 ``external/tools/<tool>/`` (its single top-level directory renamed ``repo``).
@@ -323,6 +327,66 @@ def fetch_tool(src: ToolSource, force: bool = False) -> Path:
     return repo
 
 
+@dataclass(frozen=True)
+class CollectionSource:
+    collection: str
+    file: str
+    url: str
+    sha256: str
+    provenance: str
+
+
+def load_collection_sources(path: Path = paths.COLLECTION_SOURCES) -> list[CollectionSource]:
+    out = [CollectionSource(r['collection'], r['file'], r['url'], r['sha256'].strip(), r.get('provenance', ''))
+           for r in _read_tsv(path)]
+    for s in out:
+        if '/' in s.file or s.file.startswith('.'):
+            raise ValueError(f'{s.collection}: file must be a plain name, not {s.file!r}')
+    return out
+
+
+def _collection_path(src: CollectionSource) -> Path:
+    return paths.external_collection_dir(src.collection) / src.file
+
+
+def collection_file(collection: str, file: str) -> Path:
+    """Path of a fetched collection file, in external/; exits if not fetched."""
+    for s in load_collection_sources():
+        if (s.collection, s.file) == (collection, file):
+            p = _collection_path(s)
+            stamp = p.with_name(p.name + '.sha256')
+            if not p.exists() or not stamp.exists() or stamp.read_text().split()[0] != s.sha256:
+                sys.exit(f'{p.relative_to(paths.ROOT)} missing or stale: run `pixi run fetch`')
+            return p
+    raise KeyError(f'No collection source {collection}/{file} in {paths.COLLECTION_SOURCES}')
+
+
+def fetch_collection_file(src: CollectionSource, force: bool = False) -> Path:
+    """Download one collection file as is (no decompression) and verify it. A
+    file already present without a stamp is hashed and kept if it matches."""
+    dest = _collection_path(src)
+    stamp = dest.with_name(dest.name + '.sha256')
+    if dest.exists() and not force:
+        if stamp.exists() and stamp.read_text().split()[0] == src.sha256:
+            return dest
+        if not stamp.exists() and _sha256(dest) == src.sha256:
+            stamp.write_text(f'{src.sha256}\t{src.url}\tverified {datetime.date.today().isoformat()}\n')
+            return dest
+    if not src.sha256:
+        raise RuntimeError(f'Collection source {src.url} must be pinned by checksum')
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    raw = dest.with_name(dest.name + '.download')
+    print(f'Downloading {src.collection}/{src.file} from {src.url}', file=sys.stderr)
+    _download(src.url, raw)
+    digest = _sha256(raw)
+    if digest != src.sha256:
+        raw.unlink()
+        raise RuntimeError(f'Checksum mismatch for {src.url}: expected {src.sha256}, got {digest}')
+    os.replace(raw, dest)
+    stamp.write_text(f'{digest}\t{src.url}\tretrieved {datetime.date.today().isoformat()}\n')
+    return dest
+
+
 def fetch(genome_ids: list[str] | None = None, force: bool = False) -> None:
     sources = load_sources()
     known = {g.genome_id for g in load_manifest()}
@@ -342,6 +406,11 @@ def fetch(genome_ids: list[str] | None = None, force: bool = False) -> None:
         for t in tools:
             fetch_tool(t, force=force)
         print(f'{len(tools)} tool archives present and verified in {paths.EXTERNAL_DIR / "tools"}',
+              file=sys.stderr)
+        colls = load_collection_sources()
+        for c in colls:
+            fetch_collection_file(c, force=force)
+        print(f'{len(colls)} collection files present and verified in {paths.EXTERNAL_DIR / "collections"}',
               file=sys.stderr)
 
 
@@ -373,6 +442,20 @@ def check() -> bool:
             ok = False
         else:   # unpacked archives are not re-hashed
             print(f'ok        {repo.relative_to(paths.ROOT)}')
+    for c in load_collection_sources():
+        p = _collection_path(c)
+        stamp = p.with_name(p.name + '.sha256')
+        if not p.exists():
+            print(f'MISSING   {p.relative_to(paths.ROOT)}')
+            ok = False
+        elif not stamp.exists() or stamp.read_text().split()[0] != c.sha256:
+            print(f'STALE     {p.relative_to(paths.ROOT)} (source changed; re-fetch)')
+            ok = False
+        elif _sha256(p) != c.sha256:
+            print(f'MODIFIED  {p.relative_to(paths.ROOT)}')
+            ok = False
+        else:
+            print(f'ok        {p.relative_to(paths.ROOT)}')
     return ok
 
 
