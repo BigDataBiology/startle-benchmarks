@@ -49,7 +49,18 @@ checkm2 = "1.1.0.*"
 # later one, with which sklearn warns the results may be invalid.
 scikit-learn = "1.6.1.*"
 
+# Codetta (genetic-code inference; source pinned in data/tool_sources.tsv, not
+# packaged): run with this Python, and HMMER 3.3.2, the version it bundles
+# (bench/codetta_run.py). Its scripts call hmmscan and esl-sfetch.
+[feature.codetta.dependencies]
+python = "3.12.*"
+# Codetta v2.0 uses numpy's 'a1' dtype alias, removed in numpy 2.
+numpy = "1.26.*"
+scipy = "1.13.*"
+hmmer = "3.3.2.*"
+
 [environments]
+codetta = { features = ["codetta"], no-default-feature = true }
 checkm2 = { features = ["checkm2"], no-default-feature = true }
 balrog = { features = ["balrog"], no-default-feature = true }
 deeprok = { features = ["deeprok"], no-default-feature = true }

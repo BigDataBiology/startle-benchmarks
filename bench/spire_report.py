@@ -135,10 +135,49 @@ def checkm2_report(meta: pl.DataFrame) -> None:
           'checkm2_largest')
 
 
+def codetta_report(meta: pl.DataFrame) -> None:
+    f = paths.SPIRE_OUTPUT_DIR / 'codetta.tsv'
+    if not f.exists():
+        print(f'{f} missing: run `pixi run spire-bench` (Codetta part)', file=sys.stderr)
+        return
+    runs = pl.read_csv(f, separator='\t', infer_schema_length=None)
+    ref = runs.filter(pl.col('source') == 'reference')
+    if ref.height:
+        from . import datasets
+        tables = pl.DataFrame([{'genome_id': g.genome_id, 'table': g.translation_table}
+                               for g in datasets.load_manifest()])
+        ref = ref.join(tables, on='genome_id', how='left')
+        _show('Codetta on the benchmark genomes (known tables)',
+              ref.group_by('table', 'codetta_table').agg(n=pl.len(), genomes=pl.col('genome_id').str.join(','))
+              .sort('table', 'codetta_table'), 'codetta_reference')
+    sel = pl.read_csv(paths.SPIRE_OUTPUT_DIR / 'codetta_selection.tsv', separator='\t')
+    mags = (runs.filter(pl.col('source') == 'spire').join(sel, on='genome_id')
+            .join(meta.select('genome_id', 'completeness', 'contamination', 'phylum', 'order'), on='genome_id', how='left'))
+    if not mags.height:
+        return
+    _show('Codetta on SPIRE MAGs: TGA call by set (W: table 4, G: table 25, ?: none, so 11)',
+          mags.group_by('set', 'prodigal', 'startle', 'codetta_table')
+          .agg(n=pl.len(), median_tga_used=pl.col('tga_n_used').median(),
+               median_completeness=pl.col('completeness').median(),
+               median_contamination=pl.col('contamination').median())
+          .sort('set', 'codetta_table'), 'codetta_sets')
+    _show('Codetta: who is right where startle and CheckM2 disagree, by order',
+          mags.filter(pl.col('set') == 'disagree')
+          .with_columns(right=pl.when(pl.col('codetta_table') == pl.col('startle')).then(pl.lit('startle'))
+                        .when(pl.col('codetta_table') == pl.col('prodigal')).then(pl.lit('checkm2'))
+                        .otherwise(pl.lit('neither')))
+          .group_by('phylum', 'order', 'right').len().sort('phylum', 'order', 'right'), 'codetta_disagree')
+    odd = mags.filter(pl.col('other_reassigned').fill_null('') != '')
+    if odd.height:
+        _show('Codetta: other codons read differently from the standard code',
+              odd.select('genome_id', 'set', 'order', 'tga', 'other_reassigned'), 'codetta_other')
+
+
 def main() -> None:
     meta = _meta()
     auto_report(meta)
     checkm2_report(meta)
+    codetta_report(meta)
 
 
 if __name__ == '__main__':

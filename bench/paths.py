@@ -109,6 +109,29 @@ STARTLE_BUILDS_DIR = GENERATED_DIR / 'startle-builds'
 
 def startle_build(version: str) -> Path:
     return STARTLE_BUILDS_DIR / f'startle-{version}'
+
+
+# Codetta (bench/codetta.py): a resource directory per version (exclusion
+# lists and Pfam profiles linked from external/, plus Codetta's cache), and
+# one inference file per genome.
+# Codetta refuses paths with characters outside [A-Za-z0-9_./~-] (no '+').
+CODETTA_DIR = GENERATED_DIR / 'codetta'
+
+
+def _codetta_safe(s: str) -> str:
+    return re.sub(r'[^A-Za-z0-9_.-]', '_', s)
+
+
+def codetta_resources(version: str) -> Path:
+    return CODETTA_DIR / _codetta_safe(version) / 'resources'
+
+
+def codetta_output(version: str, genome_id: str) -> Path:
+    return CODETTA_DIR / _codetta_safe(version) / 'genomes' / f'{_codetta_safe(genome_id)}.genetic_code.out'
+
+
+def codetta_workdir(version: str, genome_id: str) -> Path:
+    return CODETTA_DIR / _codetta_safe(version) / 'work' / _codetta_safe(genome_id)
 SPIRE_OUTPUT_DIR = GENERATED_DIR / 'spire'   # bench/jug_spire.py: table detection and CheckM2 on SPIRE MAGs
 
 
