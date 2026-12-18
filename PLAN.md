@@ -43,6 +43,14 @@ Initial implementations:
 | `balrog` | Balrog 0.5.1 (bioconda) | own pixi env (PyTorch, MMseqs2); pinned models in `external/tools/`; run single-threaded via `bench/balrog_run.py`; tables 11 and 4 |
 | `deeprok` | deeprok 0.1.3 (bioconda; Xu, Li & Shaw, bioRxiv [10.64898/2026.11.21.768321](https://doi.org/10.64898/2026.11.21.768321)) | own pixi env (PyTorch CPU); weights ship in the package; `single` mode, CPU, one thread; table 11 only; trained on 666 GTDB family representatives, so possible overlap with benchmark genomes |
 
+- Balrog's low start accuracy (71–81% on the verified genomes, against
+  Prodigal's 89–98%; mostly too-long starts) is Balrog's own, not version
+  drift: on *N. pharaonis*, PyTorch 1.13.1 / NumPy 1.26.4 and PyTorch 2.15 /
+  NumPy 2.3 give identical output.
+- deeprok's paper reports 21–41% fewer start errors than Prodigal and
+  GeneMarkS-2 on 2,925 verified starts, likely largely the same five
+  StartLink-exp genomes as ours (2,841 genes).
+
 ## Benchmark framework
 
 ### Metrics
@@ -93,7 +101,8 @@ class (SD / weak-SD / non-SD / leaderless) and translation table.
    and very high GC (>70% Actinobacteria) by *Thermobispora bispora* (72.4% GC,
    item 4). Still missing:
    - **translation table 25** (an SR1 / Gracilibacteria genome, if a good
-     assembly exists). No benchmark found yet.
+     assembly exists). No benchmark found yet. SPIRE's table-25 MAGs serve
+     for table detection (below), but have no reference annotation.
 4. **StartLink+ silver standard**, used stratified only and reported separately
    from the verified starts (role `silver` in `sources.tsv`, metrics prefixed
    `silver_`). StartLink-exp ships `results.zip` (same pinned commit) with
@@ -202,33 +211,14 @@ are mostly inferred by similarity to other genomes.
 
 Each phase ends with a results table compared against the previous phase.
 
-### Phase 0: scaffolding — done 2026-12-15
+### Phases 0 and 1: scaffolding and benchmark MVP — done 2026-12-15
 
-- `pixi.toml` with dependencies and tasks.
-- `cargo new --lib startle`, with a `src/bin/` CLI that reads FASTA and writes
-  an empty GFF3.
-- `.gitignore` for `data/genomes`, `*.jugdata` and `target/`.
-- **Exit:** `pixi run build` and `pixi run test` pass on a clean checkout.
-
-### Phase 1: benchmark MVP — done 2026-12-15
-
-All five verified genomes are in, not only E. coli. Results: `prodigal` and
-`pyrodigal` give identical predictions on all five genomes. Prodigal's start
-accuracy on verified genes: E. coli 97.7%, *M. tuberculosis* 89.0%,
+The pixi environment, downloads, reference parsing, the evaluator (unit-tested
+on toy GFFs), the Jug graph and the report, on all five verified genomes. The
+exit check passed: `prodigal` and `pyrodigal` give identical predictions, and
+Prodigal's start accuracy on the verified genes is in the range the
+literature reports: E. coli 97.7%, *M. tuberculosis* 89.0%,
 *R. denitrificans* 95.1%, *H. salinarum* 97.2%, *N. pharaonis* 98.4%.
-`startle-stub` (no genes) runs through the same pipeline. Not yet done: a
-timing run (`pixi run time`). Stratified tables came later (see Phase 4).
-
-Original plan:
-
-- Manifest, download, reference parsing and verified-start loading for
-  E. coli.
-- `prodigal` and `pyrodigal` registered and run through Jug.
-- Evaluator with unit tests on toy GFFs.
-- `pixi run report` prints the metrics table.
-- **Exit:** `prodigal` and `pyrodigal` agree with each other, and Prodigal's
-  start accuracy on the EcoGene set is in the range reported in the literature
-  (roughly 90%+). If it isn't, the evaluator is wrong.
 
 ### Phases 2–6: the model
 
@@ -246,13 +236,14 @@ benchmark work each one needs:
   with a verified or silver set, for implementations with `oracle_stops`.
 - **Phase 3:** one implementation per feature added, for the ablation table
   (so far `startle-coding`, `startle-coding-start`,
-  `startle-coding-start-context` and `startle-coding-start-context-mix`).
+  `startle-coding-start-context` and `startle-coding-start-context-mix`;
+  `-mix-length` is still to be registered).
 - **Phase 4:** tables stratified by GC and initiation class. *The report
   has them since 2026-12-15:* full-mode metrics pooled (summed counts, not
   mean rates) by GC bin (<40%, 40–55%, ≥55%; `report.GC_BIN_EDGES`),
   initiation class and translation table, one row per stratum and
   implementation; verified and silver starts pool only over genomes that have
-  the set. Not yet seen on real output.
+  the set.
 - **Phase 5:** Datasets items 3–6 below.
 - **Phase 6:** a calibration metric (reliability curve, Brier score) once
   startle outputs posteriors.
@@ -290,8 +281,9 @@ These needs differ from what the main benchmark scores:
   also add spurious hits, which is a bigger risk with permissive thresholds
   (RGI's Loose hits).
 - **Some tools use the gene calls as features, not only as queries.** CheckM2
-  feeds genome-level statistics into its models (coding density, CDS count,
-  protein lengths; check the exact list). Extra ORFs move those features even
+  feeds statistics of the gene calls into its models (from `--genes` input:
+  CDS count, total protein length and amino-acid composition; see the first
+  results below). Extra ORFs move those features even
   when no ORF gets a hit. CheckM1 also chose between tables 11 and 4 by
   comparing coding density.
 
@@ -303,7 +295,7 @@ a cheap proxy before any downstream tool is run.
 
 | Tool | What it does with the genes | How to give it our calls | What could break |
 |---|---|---|---|
-| CheckM2 | DIAMOND vs a KO-annotated UniRef100 subset, plus genome features → ML models | `--genes` (protein input) | features computed from the gene calls; check what it computes without the genome |
+| CheckM2 | DIAMOND vs a KO-annotated UniRef100 subset, plus genome features → ML models | `--genes` (protein input) | features computed from the gene calls (CDS count, protein length, amino-acid composition) |
 | GUNC | DIAMOND vs proGenomes/GTDB; per-gene taxonomy combined with contig membership → CSS | `--gene_calls` | gene→contig mapping comes from `<contig>_<n>` headers |
 | RGI | DIAMOND/BLAST vs CARD; Perfect/Strict/Loose; protein variant models (SNPs) | `--input_type protein` | spurious Loose hits; truncations lower % length of reference |
 | eggNOG-mapper | DIAMOND/MMseqs2 vs eggNOG, then orthology transfer | `--itype proteins` | spurious annotations; the search probably dominates runtime and false positives make it longer |
@@ -340,8 +332,9 @@ pyrodigal (see below).
 
 ### First results: CheckM2 on SPIRE MAGs (2026-12-18)
 
-The same 3,754 MAGs (CheckM2 1.1.0, database v3; `bench/jug_spire.py`, run
-on the HPC). Baseline: CheckM2 on its own Prodigal calls. It matches SPIRE's
+The 3,754 SPIRE MAGs of the table-detection sets (see "Translation-table
+detection on MAGs" below; CheckM2 1.1.0, database v3; `bench/jug_spire.py`,
+run on an HPC cluster). Baseline: CheckM2 on its own Prodigal calls. It matches SPIRE's
 published estimates (median difference 0) and picks SPIRE's table for all
 MAGs. Against it, CheckM2 `--genes` on startle's proteins:
 
@@ -417,17 +410,16 @@ point per gene caller.
 
 - Each tool gets its own pixi environment (feature), because their
   dependencies conflict.
-- Databases go in `external/dbs/<tool>/<version>/`. They are downloaded by an
-  explicit fetch step, and their versions are pinned and passed into Jug tasks
-  as arguments.
-- The downstream tasks get a separate jugfile (`bench/jug_downstream.py`) with
-  its own jugdir. These tasks take hours rather than seconds, and the
+- Databases are pinned in `data/tool_sources.tsv` and downloaded by `fetch`
+  into `external/tools/<tool>/` (so far CheckM2's DIAMOND database); their
+  versions are passed into Jug tasks as arguments.
+- Downstream tasks get their own jugfiles and jugdirs (CheckM2 on SPIRE MAGs:
+  `bench/jug_spire.py`), as they take hours rather than seconds and the
   databases are tens of GB.
 - Gene-caller outputs come from the existing `run_impl` tasks, and the
   downstream runs reuse `measure.py`.
-- Suggested order: CheckM2 and RGI first (small databases, and CheckM2 has the
-  most interesting failure mode), then GUNC, then eggNOG-mapper (largest
-  database, slowest).
+- Order: CheckM2 first (done on SPIRE MAGs, above), then RGI, GUNC and
+  eggNOG-mapper (largest database, slowest).
 
 ## Population benchmarks (many genomes of one species)
 
@@ -542,7 +534,7 @@ None of these are benchmarks; they correct or harmonise annotations.
 
 ### Why
 
-The curated panel (Datasets above) has 13 genomes: enough to score starts,
+The curated panel (Datasets above) has 23 genomes: enough to score starts,
 too few to see how a caller behaves on what users actually give it. The scale
 panels have no gene-level truth. They are for:
 
@@ -551,7 +543,7 @@ panels have no gene-level truth. They are for:
   counts and coding density. Disagreements are sampled and adjudicated with
   the population evidence (above) or homology to Swiss-Prot;
 - **time and memory at scale**: throughput per Mb across genome sizes, GC
-  and fragmentation, not a median over 13 genomes;
+  and fragmentation, not a median over 23 genomes;
 - **robustness**: every input runs to completion. Thousands of real inputs
   find the edge cases (tiny contigs, runs of N, unusual codes) that a curated
   panel does not;
@@ -583,56 +575,6 @@ panels have no gene-level truth. They are for:
   in archaea and the table-4 clades (Mycoplasmatota). GTDB representatives
   include MAG-derived species, which reach CPR and DPANN; proGenomes is
   mostly isolates. Sequencing technology is recorded, not sampled on.
-*Selection started 2026-12-18:* `bench/spire.py` (`pixi run spire-select`)
-writes `data/spire_selection.tsv` from SPIRE v01's metadata (pinned in
-`data/collection_sources.tsv`): panels C and D below, plus three sets for
-**translation-table detection**: every MAG of the lineages
-`data/spire_lineages.tsv` marks `alt_code` (Mycoplasmatales, table 4;
-Absconditabacterales / SR1 and BD1-5 / Gracilibacteria, table 25: 2,206
-MAGs), every other MAG CheckM2 put in table 4 (112, e.g. Coriobacteriales,
-Enterobacterales, Asgard archaea: likely mistakes of its rule), and up to
-300 MAGs of each related table-11 lineage (Acholeplasmatales, RF39,
-Izemoplasmatales, the rest of Gracilibacteria, Paceibacteria,
-Saccharimonadia: 1,648). Union: 23,236 MAGs, 50.9 Gbp. SPIRE's metadata
-gives CheckM2's own table call for every MAG, so startle's `-g auto` can be
-compared with it directly. MAG FASTA: `https://spire.embl.de/download_file/<genome_id>`
-gives `<genome_id>.fa.gz` (linked from the sample pages; HEAD gives
-Content-Length, Last-Modified and an ETag, but SPIRE publishes no checksums,
-so pin SHA-256s on first download). The API (`/api/v1`, OpenAPI spec at
-`/api/v1/openapi.json`) serves only study and sample metadata (environment,
-platform, assembly and binning statistics; `samples?has=mags&format=tsv`,
-10,000 rows a page, 120 requests a minute), which can stratify the panels by
-habitat through the MAGs' `derived_from_sample`. `pixi run spire-fetch`
-downloads them one at a time (at most 2 requests a second: ~3.2 h, ~16 GB),
-checks that each decompresses to FASTA of SPIRE's `genome_size`, and pins
-SHA-256s in `data/spire_mag_checksums.tsv`. 85 SPIRE rows have empty
-metadata (no size, quality or table) and are never selected. Truth for the alt-code MAGs is
-lineage-based only; CheckM2 calls 11 for all 53 MAGs of Mycoplasmatales genus
-UBA3375, which needs an independent check (Codetta).
-
-*Table detection, 2026-12-18* (`bench/jug_spire.py`; 3,754 MAGs of the
-alt_code, checkm2_4_elsewhere and near panels downloaded, 209 give HTTP 404).
-`startle -g auto` (CheckM's rule on startle's own densities) against
-CheckM2's call in SPIRE:
-
-| model   | group                         |    n | CheckM2 → 4 | startle → 4 | agree |
-|---------|-------------------------------|------|-------------|-------------|-------|
-| `-mix`  | table 25 (Abscond., BD1-5)    | 1439 | 1439        | 1437        | 1437  |
-| `-mix`  | table 4 (Mycoplasmatales)     |  634 |  577        |  577        |  634  |
-| `-mix`  | related table-11 lineages     | 1572 |    0        |    0        | 1572  |
-| `-mix`  | CheckM2 4 elsewhere           |  109 |  109        |   38        |   38  |
-| longest | table 25                      | 1439 | 1439        | 1188        | 1188  |
-
-With a real gene model, startle reproduces CheckM2 except on 71 of its 109
-table-4 calls outside known lineages. Those are large, fragmented and
-contaminated MAGs (median 3.8 Mb, 608 contigs, 7.4% contamination), whose
-density does not rise under table 4 (median −0.04), and they include
-Enterobacterales and Pseudomonadales: likely false positives of the rule on
-Prodigal's calls. The 38 kept are Codetta candidates: Coriobacteriales,
-Paceibacteria UBA6257 and UBA9983_A, and Gracilibacteria GCA-2401425 (gain
-0.47). UBA3375's gain under table 4 is 0.000 ± 0.001, so it likely uses table 11.
-`longest` separates the tables too weakly.
-
 - **C. 10,000 random MAGs from SPIRE.** The distribution users actually see:
   dominated by common species, habitats and quality levels as they occur.
   SPIRE is almost all Illumina, so C has a long-read companion, **C-LR**:
@@ -642,6 +584,8 @@ Paceibacteria UBA6257 and UBA9983_A, and Gracilibacteria GCA-2401425 (gain
   clusters). Diversity instead of abundance. C against D separates "how well
   does it do on typical data" from "how well does it do across the tree".
   **D-LR** is the same for long-read MAGs; expect far fewer than 10,000.
+  C and D are selected (`data/spire_selection.tsv`, see "Translation-table
+  detection on MAGs" below), not yet downloaded.
 - **E. Whole metagenomic assemblies**, unbinned contigs included: a few dozen
   Illumina assemblies from SPIRE across habitats, and a matching number of
   HiFi, ONT and polished ONT assemblies. This is the input of `-p meta` and of RGI and
@@ -666,9 +610,12 @@ Paceibacteria UBA6257 and UBA9983_A, and Gracilibacteria GCA-2401425 (gain
   - phage genomes (INPHARED) and plasmids (PLSDB): callers are run on them
     as part of assemblies, and phages include stop-codon-recoded lineages
     (crAss-like);
-  - MAGs with alternative codes: table 25 (Gracilibacteria / SR1), and the
-    other recoded lineages, also as a test of code detection if startle ever
-    does it.
+  - MAGs with alternative codes: started, for table detection (see
+    "Translation-table detection on MAGs" below).
+- **Other MAG collections**, deposited at ENA (`bench/ena_mags.py`): so far
+  the Shanghai dog gut MAGs (PRJEB85799; 2,676 MAGs, 7.2 Gbp), downloaded and
+  pinned but not yet used by any graph. (ENA reports a `base_count` of 0 for
+  SHD1_1760.)
 
 ### Sequencing technology
 
@@ -729,6 +676,84 @@ technology. SPIRE MAGs are also stratified by habitat.
   publishing any per-genome outputs; the accession lists can always be
   shared.
 
+## Translation-table detection on MAGs
+
+*Started 2026-12-18* (`bench/spire.py`, `bench/jug_spire.py`).
+
+startle's `-g auto` applies CheckM's rule (table 4 only if its coding density
+is more than 0.05 higher than table 11's, and above 0.70) to its own gene
+calls; CheckM, CheckM2 and GTDB-Tk apply it to Prodigal's, and none considers
+table 25. On the 23 benchmark genomes it is right everywhere (only
+*M. genitalium* is table 4). This part tests it on MAGs, where the rule is
+used in practice, against CheckM2's calls and, independently, Codetta.
+
+### Selection and downloads
+
+`pixi run spire-select` writes `data/spire_selection.tsv` from SPIRE v01's
+metadata (pinned in `data/collection_sources.tsv`), deterministically: scale
+panels C and D (above), plus three sets for table detection:
+
+- `alt_code`: every MAG of the lineages `data/spire_lineages.tsv` marks:
+  Mycoplasmatales (table 4), Absconditabacterales / SR1 and BD1-5 /
+  Gracilibacteria (table 25); 2,206 MAGs;
+- `checkm2_4_elsewhere`: every other MAG CheckM2 put in table 4 (112, e.g.
+  Coriobacteriales, Enterobacterales, Asgard archaea: likely mistakes of its
+  rule);
+- `near`: up to 300 MAGs of each related table-11 lineage
+  (Acholeplasmatales, RF39, Izemoplasmatales, the rest of Gracilibacteria,
+  Paceibacteria, Saccharimonadia); 1,648.
+
+Union with C and D: 23,236 MAGs, 50.9 Gbp. SPIRE's metadata gives CheckM2's
+table for every MAG (85 rows have empty metadata and are never selected).
+The truth for the alt-code lineages is by lineage only; CheckM2 calls 11 for
+all 53 MAGs of Mycoplasmatales genus UBA3375.
+
+MAG FASTA: `https://spire.embl.de/download_file/<genome_id>` gives
+`<genome_id>.fa.gz` (a HEAD request gives Content-Length, Last-Modified and an
+ETag, but SPIRE publishes no checksums, so `spire-fetch` pins SHA-256s on the
+first download and checks that each MAG decompresses to FASTA of SPIRE's
+`genome_size`). The API (`/api/v1`, OpenAPI spec at `/api/v1/openapi.json`)
+serves only study and sample metadata (environment, platform, assembly and
+binning statistics; `samples?has=mags&format=tsv`, 10,000 rows a page, 120
+requests a minute), which can stratify the panels by habitat through the
+MAGs' `derived_from_sample`. The three table-detection sets are downloaded:
+3,754 of 3,963 MAGs (1.3 GB); the other 209 give a permanent HTTP 404 (158
+of them from BioSamples SAMEA1074xxxx). At the measured 0.41 MAGs a second,
+panels C and D (about 19,500 more) take about 13 h.
+
+### First results (2026-12-18)
+
+`startle -g auto` against CheckM2's call in SPIRE:
+
+| model   | group                         |    n | CheckM2 → 4 | startle → 4 | agree |
+|---------|-------------------------------|------|-------------|-------------|-------|
+| `-mix`  | table 25 (Abscond., BD1-5)    | 1439 | 1439        | 1437        | 1437  |
+| `-mix`  | table 4 (Mycoplasmatales)     |  634 |  577        |  577        |  634  |
+| `-mix`  | related table-11 lineages     | 1572 |    0        |    0        | 1572  |
+| `-mix`  | CheckM2 4 elsewhere           |  109 |  109        |   38        |   38  |
+| longest | table 25                      | 1439 | 1439        | 1188        | 1188  |
+
+With a real gene model, startle reproduces CheckM2 except on 71 of its 109
+table-4 calls outside known lineages. Those are large, fragmented and
+contaminated MAGs (median 3.8 Mb, 608 contigs, 7.4% contamination), whose
+density does not rise under table 4 (median −0.04), and they include
+Enterobacterales and Pseudomonadales: likely false positives of the rule on
+Prodigal's calls. The 38 kept are Codetta candidates: Coriobacteriales,
+Paceibacteria UBA6257 and UBA9983_A, and Gracilibacteria GCA-2401425 (gain
+0.47). UBA3375's gain under table 4 is 0.000 ± 0.001, so it likely uses table 11.
+`longest` separates the tables too weakly.
+
+### Codetta (running)
+
+Codetta (`bench/codetta.py`) infers the meaning of each codon from Pfam
+alignments; here, whether TGA is read as W (table 4), G (table 25) or a stop
+(table 11). It runs on the 75 MAGs where startle (`-mix-length -g auto`) and
+CheckM2 disagree, the 37 table-4 calls outside known lineages that this
+model keeps, the 53 UBA3375 MAGs, 30 controls each of tables 11 (`near` panel), 4
+and 25, and the 23 benchmark genomes: 278 runs, at ~3–6 min per Mb. Smoke
+tests: *M. genitalium* TGA = W; `spire_mag_02674468` (CheckM2 4, startle 11)
+TGA = G, i.e. table 25, so both are wrong there. Results: pending.
+
 ## Complexity to handle, and when
 
 Moved to startle's `docs/roadmap.md`. On the benchmark side, the cases that
@@ -738,15 +763,10 @@ excluded from the reference sets and counted, so the exclusions stay visible.
 
 ## Open questions
 
-- ~~Which paper supplement gives the most reliable EcoGene verified-start
-  table?~~ and ~~the list of GeneMarkS-2 / StartLink verified genomes~~:
-  resolved, see Datasets item 2 (StartLink-exp repository).
 - Should the 3′ reference move from the StartLink-exp annotation snapshots to
   current RefSeq?
 - Is GeneMarkS-2's licence compatible with including it in a published
   benchmark?
 - Downstream: does each tool call the `prodigal` binary or pyrodigal, and
   in which mode? (CheckM2: the `prodigal` binary, `-p single`, or `-p meta`
-  under 100 kb, with `-m`; from `--genes` input it uses CDS count, protein
-  length and amino-acid composition, without coding density: see the
-  first results above.)
+  under 100 kb, with `-m`.)
