@@ -102,7 +102,16 @@ def _checkm2_database() -> Path:
     return dmnd[0]
 
 
-def _checkm2(inputs: list[str], workdir: Path, genes: bool, threads: int) -> pl.DataFrame:
+def checkm2_threads() -> int:
+    """Threads per CheckM2 run: $CHECKM2_THREADS, else 14. Read when the
+    task runs, not passed as an argument, so that it does not change task
+    hashes (results are the same on any number of threads)."""
+    return int(os.environ.get('CHECKM2_THREADS', '14'))
+
+
+def _checkm2(inputs: list[str], workdir: Path, genes: bool, threads: int | None = None) -> pl.DataFrame:
+    if threads is None:
+        threads = checkm2_threads()
     prefix = Path(impls._pixi_env_prefix('checkm2'))
     out = workdir / 'checkm2'
     shutil.rmtree(out, ignore_errors=True)
@@ -139,19 +148,18 @@ def _report_rows(report: pl.DataFrame, genome_ids: list[str], caller: str) -> li
 
 
 @TaskGenerator
-def checkm2_prodigal(version: str, batch: str, genome_ids: list[str], threads: int) -> list[dict]:
+def checkm2_prodigal(version: str, batch: str, genome_ids: list[str]) -> list[dict]:
     """CheckM2 as everyone runs it: its own Prodigal calls, table chosen by its rule."""
     if checkm2_version() != version:
         raise RuntimeError('CheckM2 changed since the task graph was built; re-run jug')
     d = paths.spire_batch_dir('checkm2-prodigal', version, batch)
     d.mkdir(parents=True, exist_ok=True)
-    report = _checkm2([str(paths.spire_mag(g)) for g in genome_ids], d, genes=False, threads=threads)
+    report = _checkm2([str(paths.spire_mag(g)) for g in genome_ids], d, genes=False)
     return _report_rows(report, genome_ids, 'prodigal')
 
 
 @TaskGenerator
-def checkm2_startle(model: str, startle_version: str, version: str, batch: str, baseline: list[dict],
-                    threads: int) -> list[dict]:
+def checkm2_startle(model: str, startle_version: str, version: str, batch: str, baseline: list[dict]) -> list[dict]:
     """CheckM2 on startle's proteins (`--genes`), each MAG called and translated
     under the table CheckM2 chose for it in `baseline` (its Prodigal run), so
     that only the gene calls differ."""
@@ -170,7 +178,7 @@ def checkm2_startle(model: str, startle_version: str, version: str, batch: str, 
         write_proteins(paths.spire_mag(gid), gff_path, table, faa_dir / f'{gid}.faa')
         gff_path.unlink()
         tables[gid] = table
-    report = _checkm2([str(faa_dir)], d, genes=True, threads=threads)
+    report = _checkm2([str(faa_dir)], d, genes=True)
     rows = _report_rows(report, list(tables), f'startle-{model}')
     for r in rows:
         r['Translation_Table_Used'] = tables[r['genome_id']]

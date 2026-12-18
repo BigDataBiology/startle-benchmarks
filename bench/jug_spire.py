@@ -6,10 +6,8 @@ Runs on the selected MAGs that are downloaded (`pixi run spire-fetch`); MAGs
 SPIRE does not serve are skipped. Results: generated/spire/*.tsv, read by
 `python -m bench.spire_report`.
 
-    pixi run spire-bench      # jug execute; CheckM2 tasks use CHECKM2_THREADS each
+    pixi run spire-bench      # jug execute; CheckM2 tasks use $CHECKM2_THREADS (default 14) each
 """
-
-import os
 
 from bench import impls, paths, spire, spire_tasks
 
@@ -17,7 +15,6 @@ AUTO_MODELS = ['longest', 'coding-start-context-mix']
 CHECKM2_MODELS = ['longest']
 AUTO_BATCH = 100
 CHECKM2_BATCH = 200
-CHECKM2_THREADS = int(os.environ.get('CHECKM2_THREADS', '14'))
 
 pins = spire.load_pins()
 genome_ids = sorted(g for g in pins if paths.spire_mag(g).exists())
@@ -41,10 +38,9 @@ auto_table = spire_tasks.write_table(auto, 'startle_auto')
 
 baseline = {}
 for name, ids in batches(genome_ids, CHECKM2_BATCH):
-    baseline[name] = spire_tasks.checkm2_prodigal(checkm2_version, name, ids, CHECKM2_THREADS)
+    baseline[name] = spire_tasks.checkm2_prodigal(checkm2_version, name, ids)
 checkm2 = list(baseline.values())
 for model in CHECKM2_MODELS:
     for name, base in baseline.items():
-        checkm2.append(spire_tasks.checkm2_startle(model, startle_version, checkm2_version, name, base,
-                                                   CHECKM2_THREADS))
+        checkm2.append(spire_tasks.checkm2_startle(model, startle_version, checkm2_version, name, base))
 checkm2_table = spire_tasks.write_table(checkm2, 'checkm2')
