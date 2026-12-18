@@ -63,6 +63,23 @@ def spire_mag(genome_id: str) -> Path:
     return external_collection_dir('spire') / 'mags' / f'{genome_id}.fa.gz'
 
 
+# MAG collections deposited at ENA (bench/ena_mags.py): the MAG table, from
+# ENA's metadata (`list`), and the checksums pinned on first download
+# (`fetch`), both in git.
+def ena_mag_table(collection: str) -> Path:
+    return DATA_DIR / f'{collection}_mags.tsv'
+
+
+def ena_mag_checksums(collection: str) -> Path:
+    return DATA_DIR / f'{collection}_mag_checksums.tsv'
+
+
+def ena_mag(collection: str, file_id: str) -> Path:
+    """One MAG of an ENA collection, gzipped FASTA, named by its WGS set or
+    sequence accession."""
+    return external_collection_dir(collection) / 'mags' / f'{file_id}.fasta.gz'
+
+
 def _safe(s: str) -> str:
     return re.sub(r'[^A-Za-z0-9._+-]', '_', s)
 
