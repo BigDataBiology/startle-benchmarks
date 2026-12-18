@@ -14,6 +14,8 @@ results.
 
 import functools
 import hashlib
+import os
+import shutil
 import importlib.metadata
 import json
 import re
@@ -122,13 +124,41 @@ def _deeprok_argv(genome, table, out, stops=None):
             '-i', genome, '-o', out, '-p', 'single', '--threads', '1', '--device', 'cpu']
 
 
+def _binary_hash(b: Path) -> str:
+    return hashlib.sha256(b.read_bytes()).hexdigest()[:16]
+
+
 def _startle_version() -> str:
     """Hash of the binary: rebuilding startle invalidates its results."""
     b = paths.STARTLE_BIN
     if not b.exists():
         raise FileNotFoundError(f'{b} not found; run `pixi run build`')
-    h = hashlib.sha256(b.read_bytes()).hexdigest()
-    return h[:16]
+    return _binary_hash(b)
+
+
+def keep_startle_build() -> str:
+    """Copy the current release build to paths.startle_build(<its version>),
+    if not there yet; return the version."""
+    v = _startle_version()
+    dest = paths.startle_build(v)
+    if not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + '.tmp')
+        shutil.copy2(paths.STARTLE_BIN, tmp)
+        os.replace(tmp, dest)
+    return v
+
+
+@functools.cache
+def startle_build(version: str) -> Path:
+    """A kept startle build, checked against its version (its hash)."""
+    b = paths.startle_build(version)
+    if not b.exists():
+        raise FileNotFoundError(f'{b} not found: build that startle and keep it '
+                                f'(impls.keep_startle_build), or copy it from where it was kept')
+    if _binary_hash(b) != version:
+        raise RuntimeError(f'{b} does not hash to its version {version}')
+    return b
 
 
 def startle_commit() -> str:

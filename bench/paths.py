@@ -17,7 +17,6 @@ Code must only ever *read* from ``external/`` and only *write* to
 ``generated/``. To put either on another disk, make it a symlink.
 """
 
-import os
 import re
 from pathlib import Path
 
@@ -42,11 +41,7 @@ SPIRE_MAG_CHECKSUMS = DATA_DIR / 'spire_mag_checksums.tsv'
 
 # The startle repository, as a git submodule.
 STARTLE_DIR = ROOT / 'startle'
-# The release binary; $STARTLE_BIN selects another one (e.g. a copy kept
-# from an earlier build, so a running graph keeps its binary while the
-# submodule moves on). Startle's version is the binary's hash either way.
-STARTLE_BIN = Path(os.environ['STARTLE_BIN']).resolve() if os.environ.get('STARTLE_BIN') \
-    else STARTLE_DIR / 'target' / 'release' / 'startle'
+STARTLE_BIN = STARTLE_DIR / 'target' / 'release' / 'startle'
 
 
 def external_genome_dir(genome_id: str) -> Path:
@@ -106,7 +101,14 @@ REPORTS_DIR = GENERATED_DIR / 'reports'
 BENCH_JUGDIR = GENERATED_DIR / 'bench.jugdata'
 TIMING_JUGDIR = GENERATED_DIR / 'timing.jugdata'
 SPIRE_JUGDIR = GENERATED_DIR / 'spire.jugdata'
-SPIRE_AUTO_JUGDIR = GENERATED_DIR / 'spire_auto.jugdata'
+# Copies of startle release builds, named by version (the binary's hash), so
+# that one graph can use several builds and keep results of older ones
+# (bench/jug_spire.py); kept beside the Jug stores whose results they key.
+STARTLE_BUILDS_DIR = GENERATED_DIR / 'startle-builds'
+
+
+def startle_build(version: str) -> Path:
+    return STARTLE_BUILDS_DIR / f'startle-{version}'
 SPIRE_OUTPUT_DIR = GENERATED_DIR / 'spire'   # bench/jug_spire.py: table detection and CheckM2 on SPIRE MAGs
 
 

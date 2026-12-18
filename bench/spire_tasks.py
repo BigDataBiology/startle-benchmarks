@@ -1,6 +1,9 @@
 """Jug tasks of bench/jug_spire.py: startle's automatic translation-table
 choice and CheckM2 on the downloaded SPIRE MAGs.
 
+Startle runs from kept builds (`impls.startle_build`), chosen by the version
+each task takes, so one graph can use several startle builds.
+
 Each task takes a batch of MAGs (one process start per MAG is cheap for
 startle, but CheckM2 should see many genomes at once: its DIAMOND search runs
 on all of them together). Outputs go to `paths.spire_batch_dir`, named from
@@ -57,13 +60,12 @@ def parse_auto_comment(gff_path) -> tuple[int, float, float]:
 
 
 def _check_startle(version):
-    current = impls.get('startle-longest').version()
-    if current != version:
-        raise RuntimeError(f'startle changed since the task graph was built ({version} -> {current}); re-run jug')
+    """The kept build of this version exists and hashes to it."""
+    impls.startle_build(version)
 
 
-def _startle(mag: Path, out: Path, table, model: str) -> None:
-    argv = [str(paths.STARTLE_BIN), '-i', str(mag), '-o', str(out), '-g', str(table), '--model', model]
+def _startle(mag: Path, out: Path, table, model: str, version: str) -> None:
+    argv = [str(impls.startle_build(version)), '-i', str(mag), '-o', str(out), '-g', str(table), '--model', model]
     p = subprocess.run(argv, capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError(f'startle failed on {mag.name} (exit {p.returncode}): {p.stderr[-2000:]}')
@@ -79,7 +81,7 @@ def startle_auto(model: str, version: str, batch: str, genome_ids: list[str]) ->
     rows = []
     for gid in genome_ids:
         out = d / f'{gid}.gff'
-        _startle(paths.spire_mag(gid), out, 'auto', model)
+        _startle(paths.spire_mag(gid), out, 'auto', model, version)
         table, d11, d4 = parse_auto_comment(out)
         rows.append({'genome_id': gid, 'model': model, 'table': table, 'density_11': d11, 'density_4': d4})
         out.unlink()
@@ -189,7 +191,7 @@ def checkm2_startle(model: str, startle_version: str, version: str, batch: str, 
     for r in baseline:
         gid, table = r['genome_id'], int(r['Translation_Table_Used'])
         gff_path = d / f'{gid}.gff'
-        _startle(paths.spire_mag(gid), gff_path, table, model)
+        _startle(paths.spire_mag(gid), gff_path, table, model, startle_version)
         write_proteins(paths.spire_mag(gid), gff_path, table, faa_dir / f'{gid}.faa')
         gff_path.unlink()
         tables[gid] = table
@@ -218,7 +220,7 @@ def checkm2_startle_auto(model: str, startle_version: str, version: str, batch: 
     auto = {}
     for gid in genome_ids:
         gff_path = d / f'{gid}.gff'
-        _startle(paths.spire_mag(gid), gff_path, 'auto', model)
+        _startle(paths.spire_mag(gid), gff_path, 'auto', model, startle_version)
         table, d11, d4 = parse_auto_comment(gff_path)
         write_proteins(paths.spire_mag(gid), gff_path, table, faa_dir / f'{gid}.faa')
         gff_path.unlink()
@@ -236,5 +238,6 @@ def write_table(rows: list[list[dict]], name: str) -> str:
     """Concatenate batch results into generated/spire/<name>.tsv; return its path."""
     out = paths.SPIRE_OUTPUT_DIR / f'{name}.tsv'
     out.parent.mkdir(parents=True, exist_ok=True)
-    pl.DataFrame([r for batch in rows for r in batch]).write_csv(out, separator='\t')
+    # All rows' keys: callers report different columns (e.g. -g auto adds densities).
+    pl.DataFrame([r for batch in rows for r in batch], infer_schema_length=None).write_csv(out, separator='\t')
     return str(out)

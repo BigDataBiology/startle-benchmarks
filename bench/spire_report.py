@@ -69,10 +69,6 @@ def checkm2_report(meta: pl.DataFrame) -> None:
         print(f'{f} missing: run `pixi run spire-bench`', file=sys.stderr)
         return
     c = pl.read_csv(f, separator='\t', infer_schema_length=None)
-    # bench/jug_spire_auto.py: startle choosing the table itself (-g auto).
-    f_auto = paths.SPIRE_OUTPUT_DIR / 'checkm2_startle_auto.tsv'
-    if f_auto.exists():
-        c = pl.concat([c, pl.read_csv(f_auto, separator='\t', infer_schema_length=None)], how='diagonal_relaxed')
     base = c.filter(pl.col('caller') == 'prodigal')
     keep = ['genome_id', 'Completeness', 'Contamination', 'Completeness_Model_Used', 'Total_Coding_Sequences',
             'Translation_Table_Used']

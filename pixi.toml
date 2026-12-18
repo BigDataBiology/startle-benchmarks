@@ -72,12 +72,9 @@ spire-fetch = "python -m bench.spire fetch"
 # SPIRE MAGs: startle -g auto vs CheckM2's table, and CheckM2 on Prodigal vs startle calls
 # (bench/jug_spire.py; results in generated/spire/). Several workers may run; each
 # CheckM2 task uses $CHECKM2_THREADS (default 14) threads and ~15 GB of RAM.
-spire-bench = { cmd = "jug execute --jugdir generated/spire.jugdata bench/jug_spire.py", depends-on = ["build"] }
+# No `build` dependency: the graph runs pinned startle builds kept in generated/startle-builds/.
+spire-bench = "jug execute --jugdir generated/spire.jugdata bench/jug_spire.py"
 spire-status = "jug status --jugdir generated/spire.jugdata bench/jug_spire.py"
-# The parallel test with startle choosing the table (-g auto) and its best model
-# (bench/jug_spire_auto.py). No `build` dependency: $STARTLE_BIN may name a kept binary.
-spire-auto-bench = "jug execute --jugdir generated/spire_auto.jugdata bench/jug_spire_auto.py"
-spire-auto-status = "jug status --jugdir generated/spire_auto.jugdata bench/jug_spire_auto.py"
 spire-report = "python -m bench.spire_report"
 # Score any startle binary outside Jug (a dev loop; see bench/quickscore.py).
 quickscore = "python -m bench.quickscore"

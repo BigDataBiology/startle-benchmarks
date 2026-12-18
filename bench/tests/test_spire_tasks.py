@@ -55,11 +55,11 @@ def test_checkm2_report(tmp_path, monkeypatch, capsys):
                  Translation_Table_Used=t, Coding_Density=0.9, **base) for g, t in zip(ids, [11, 4, 4])]
     rows += [dict(genome_id=g, caller='startle-longest', Completeness=90.0, Contamination=1.0,
                   Translation_Table_Used=t, **base) for g, t in zip(ids, [11, 4, 4])]
-    pl.DataFrame(rows).write_csv(tmp_path / 'checkm2.tsv', separator='\t')
     auto = [dict(genome_id=g, caller='startle-m-auto', Completeness=81.0, Contamination=2.0,
                  Translation_Table_Used=t, density_11=0.9, density_4=0.8, **base)
             for g, t in zip(ids, [11, 11, 4])]
-    pl.DataFrame(auto).write_csv(tmp_path / 'checkm2_startle_auto.tsv', separator='\t')
+    # As spire_tasks.write_table writes it: one table, columns of all callers.
+    pl.DataFrame(rows + auto, infer_schema_length=None).write_csv(tmp_path / 'checkm2.tsv', separator='\t')
     meta = pl.DataFrame({'genome_id': ids, 'group': ['other', 'checkm2_4_elsewhere', 'expected 4'],
                          'order': ['o1', 'o2', 'o3'], 'completeness': [80.0] * 3,
                          'contamination': [2.0] * 3, 'checkm2_table': [11, 4, 4]})
@@ -70,3 +70,34 @@ def test_checkm2_report(tmp_path, monkeypatch, capsys):
     assert by_table.filter(pl.col('caller') == 'startle-longest')['same_table'].all()
     s = pl.read_csv(tmp_path / 'reports' / 'spire_checkm2_startle_vs_prodigal.tsv', separator='\t')
     assert s.filter(pl.col('caller') == 'startle-longest')['comp_median'].to_list() == [10.0] * 3
+
+
+def test_write_table_mixed_columns(tmp_path, monkeypatch):
+    import polars as pl
+    monkeypatch.setattr(spire_tasks.paths, 'SPIRE_OUTPUT_DIR', tmp_path)
+    batch1 = [{'genome_id': f'g{i}', 'Completeness': 1.0} for i in range(150)]
+    batch2 = [{'genome_id': 'x', 'Completeness': 2.0, 'density_11': 0.5}]
+    out = spire_tasks.write_table.f([batch1, batch2], 't')
+    df = pl.read_csv(out, separator='\t')
+    assert df.height == 151 and df['density_11'].null_count() == 150
+
+
+def test_startle_builds(tmp_path, monkeypatch):
+    from bench import impls
+    binary = tmp_path / 'startle'
+    binary.write_bytes(b'binary one')
+    monkeypatch.setattr(impls.paths, 'STARTLE_BIN', binary)
+    monkeypatch.setattr(impls.paths, 'STARTLE_BUILDS_DIR', tmp_path / 'builds')
+    impls.startle_build.cache_clear()
+    v = impls.keep_startle_build()
+    assert impls.startle_build(v).read_bytes() == b'binary one'
+    binary.write_bytes(b'binary two')    # a rebuild: the kept copy stays
+    v2 = impls.keep_startle_build()
+    assert v2 != v and impls.startle_build(v).read_bytes() == b'binary one'
+    (tmp_path / 'builds' / f'startle-{v}').write_bytes(b'tampered')
+    impls.startle_build.cache_clear()
+    with pytest.raises(RuntimeError):
+        impls.startle_build(v)
+    with pytest.raises(FileNotFoundError):
+        impls.startle_build('0' * 16)
+    impls.startle_build.cache_clear()
