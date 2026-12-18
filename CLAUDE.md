@@ -21,6 +21,8 @@ pixi run status          # jug status
 pixi run report          # print tables, also written to generated/reports/
 pixi run time            # timing runs (bench/jug_timing.py): a SINGLE worker only
 pixi run spire-select   # choose SPIRE MAGs: data/spire_selection.tsv (needs the metadata from `fetch`)
+pixi run spire-fetch [--panel P] [--limit N] [--dry-run]   # download them (~16 GB, ~3 h, resumable)
+pixi run python -m bench.spire check     # re-hash downloaded MAGs against data/spire_mag_checksums.tsv
 pixi run quickscore BINARY [--model M] [--args '...'] [GENOME_ID ...]   # score any startle binary outside Jug (dev loop)
 pixi run test            # test-py (pytest bench/tests) and test-rs (cargo test in startle/)
 pixi run pytest bench/tests/test_evaluate.py::test_name   # a single test
@@ -37,7 +39,7 @@ CI (`.github/workflows/ci.yml`) runs only `pixi run test`.
   - `tool_sources.tsv` does the same for tool data, such as Balrog's model weights;
   - `collection_sources.tsv` does the same for the metadata tables of MAG collections (SPIRE), kept compressed as downloaded in `external/collections/<collection>/`;
   - `spire_lineages.tsv` lists, by hand, the lineages the SPIRE selection treats specially (`alt_code`: a code other than 11 in the literature; `near`: related table-11 lineages, the hard negatives);
-  - `spire_selection.tsv` is the one file in `data/` written by a script: `pixi run spire-select` (`bench/spire.py`) chooses the SPIRE MAGs from the pinned metadata, deterministically (hash of seed and ID), and downloads nothing. Re-run it after changing the lineage table or the panel sizes, and commit the result.
+  - two files in `data/` are written by scripts, and committed: `spire_selection.tsv`, by `pixi run spire-select` (`bench/spire.py`), which chooses the SPIRE MAGs from the pinned metadata, deterministically (hash of seed and ID), and downloads nothing (re-run it after changing the lineage table or the panel sizes); and `spire_mag_checksums.tsv`, by `pixi run spire-fetch`, which downloads the selected MAGs into `external/collections/spire/mags/` and, since SPIRE publishes no checksums, pins each MAG's SHA-256 on its first download (later downloads must match).
   Downloadable tables are pinned there, never copied into `data/`.
 - `external/` holds the downloads (`genomes/<id>/`, `tools/<tool>/`, `archives/`). The benchmark only reads it, and `pixi run fetch` re-creates it. A source URL of the form `<archive>.zip#<member>` names one file inside a zip, and `<url>#extract=<name>` converts a downloaded supplementary file to GFF3 via `bench/extractors.py`; in both cases the downloaded file is verified by checksum and cached once in `archives/`.
 - `generated/` holds all benchmark output (Jug stores, gene calls, reports). Only the benchmark writes there, plus `bench/quickscore.py` in its own `generated/quickscore/`, and `pixi run bench` re-creates it. Run outputs go to `runs/<mode>/<impl>/<version>/<genome>.gff`, named from every task argument so that parallel workers never collide.

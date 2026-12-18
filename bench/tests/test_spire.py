@@ -16,7 +16,9 @@ def _genomes():
              ('n1', 'cn', None, None, None, None)]
     df = pl.DataFrame(rows, schema=['genome_id', 'spire_cluster', 'phylum', 'class', 'order', 'translation_table'],
                       orient='row')
-    return df.with_columns(pl.lit(1000).alias('genome_size'), pl.lit('Bacteria').alias('domain'))
+    df = df.with_columns(pl.lit(1000).alias('genome_size'), pl.lit('Bacteria').alias('domain'))
+    empty = pl.DataFrame({'genome_id': ['e1'], 'spire_cluster': ['ce']})   # an empty metadata row
+    return pl.concat([df, empty], how='diagonal_relaxed')
 
 
 LINEAGES = pl.DataFrame({'rank': ['order', 'order'], 'taxon': ['Mycoplasmatales', 'RF39'],
@@ -44,6 +46,7 @@ def test_select():
     for p in panels.values():   # each panel once, in the documented order
         assert p == [x for x in spire.PANELS if x in p]
     assert sel['genome_id'].is_sorted() and sel['genome_id'].is_unique().all()
+    assert 'e1' not in panels and 'e1' not in _panels(spire.select(g, LINEAGES, 100, 100, 2, 't'))
     # Fixed by the seed; another seed draws differently.
     assert sel.equals(spire.select(g, LINEAGES, 5, 4, 2, 't'))
     other = spire.select(g, LINEAGES, 5, 4, 2, 'u')
@@ -67,3 +70,63 @@ def test_lineage_table():
     lin = spire.load_lineages(paths.SPIRE_LINEAGES)
     assert set(lin.filter(pl.col('role') == 'alt_code')['expected_table']) <= {4, 25}
     assert set(lin.filter(pl.col('role') == 'near')['expected_table']) == {11}
+
+
+def _gz(text):
+    import gzip
+    return gzip.compress(text.encode(), mtime=0)
+
+
+def test_fetch_mags(tmp_path):
+    files = {'a': _gz('>c1\nACGT\nAC\n>c2\nGGG\n'),      # 9 bp
+             'b': _gz('>c1\nACGTACGT\n'),                # 8 bp, but SPIRE says 10
+             'c': b'<html>not found</html>',
+             'd': _gz('>c1\nAC GT\n')}                    # not sequence
+    calls = []
+
+    def get(url):
+        g = url.rsplit('/', 1)[1]
+        calls.append(g)
+        if g == 'e':
+            raise spire.DownloadError('HTTP 404')
+        return files[g]
+
+    dest = lambda g: tmp_path / f'{g}.fa.gz'
+    wanted = {'a': 9, 'b': 10, 'c': 5, 'd': 4, 'e': 1}
+    saved = []
+    pins = {}
+    done, failed = spire.fetch_mags(wanted, pins, dest, get=get, interval=0, save_pins=lambda p: saved.append(dict(p)))
+    assert done == 1 and set(pins) == {'a'} and dest('a').read_bytes() == files['a']
+    assert pins['a'].size == len(files['a'])
+    assert set(failed) == {'b', 'c', 'd', 'e'}
+    assert 'genome_size 10' in failed['b'] and 'gzip' in failed['c'] and 'non-letter' in failed['d']
+    assert not any(dest(g).exists() for g in 'bcde')
+    assert saved[-1] == pins
+
+    # A second run fetches only what is missing; a pinned MAG that comes back
+    # different is refused and its file kept.
+    calls.clear()
+    files['b'] = _gz('>x\nACGTACGTAC\n')
+    done, failed = spire.fetch_mags(wanted, pins, dest, get=get, interval=0)
+    assert 'a' not in calls and done == 1 and set(failed) == {'c', 'd', 'e'}
+    dest('a').unlink()
+    files['a'] = _gz('>c1\nACGTACGTA\n')    # also 9 bp, but not the pinned bytes
+    done, failed = spire.fetch_mags({'a': 9}, pins, dest, get=get, interval=0)
+    assert done == 0 and 'checksum mismatch' in failed['a'] and not dest('a').exists()
+
+
+def test_pins_round_trip(tmp_path):
+    p = tmp_path / 'pins.tsv'
+    assert spire.load_pins(p) == {}
+    pins = {'b': spire.Pin('0' * 64, 10), 'a': spire.Pin('f' * 64, 3)}
+    spire.write_pins(pins, p)
+    assert p.read_text().splitlines()[1].startswith('a\t')
+    assert spire.load_pins(p) == pins
+
+
+def test_fasta_length():
+    assert spire.fasta_length(_gz('>a desc\nACGTN\nac\n\n>b\nT\n')) == 8
+    import pytest
+    for bad in [b'plain', _gz('ACGT\n'), _gz(''), _gz('>a\nAC-GT\n')]:
+        with pytest.raises(ValueError):
+            spire.fasta_length(bad)

@@ -35,6 +35,9 @@ TOOL_SOURCES = DATA_DIR / 'tool_sources.tsv'
 COLLECTION_SOURCES = DATA_DIR / 'collection_sources.tsv'
 SPIRE_LINEAGES = DATA_DIR / 'spire_lineages.tsv'
 SPIRE_SELECTION = DATA_DIR / 'spire_selection.tsv'
+# SHA-256 and size of each SPIRE MAG, recorded on its first download (SPIRE
+# publishes no checksums); written by `python -m bench.spire fetch`.
+SPIRE_MAG_CHECKSUMS = DATA_DIR / 'spire_mag_checksums.tsv'
 
 # The startle repository, as a git submodule.
 STARTLE_DIR = ROOT / 'startle'
@@ -53,6 +56,11 @@ def external_tool_dir(tool: str) -> Path:
 def external_collection_dir(collection: str) -> Path:
     """Downloaded metadata of a genome collection; see COLLECTION_SOURCES."""
     return EXTERNAL_DIR / 'collections' / collection
+
+
+def spire_mag(genome_id: str) -> Path:
+    """One SPIRE MAG, gzipped FASTA as downloaded."""
+    return external_collection_dir('spire') / 'mags' / f'{genome_id}.fa.gz'
 
 
 def _safe(s: str) -> str:

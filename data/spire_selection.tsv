@@ -1050,6 +1050,7 @@ spire_mag_00097183	spire_v1_095_000523678	D		11
 spire_mag_00097202	specI_v4_29756	D		11
 spire_mag_00097203	specI_v4_29671	D		11
 spire_mag_00097210	spire_v1_095_000523698	D,near		11
+spire_mag_00097239	spire_v1_095_000523726	D		11
 spire_mag_00097248	specI_v4_16946	D		11
 spire_mag_00097257	specI_v4_29764	C		11
 spire_mag_00097295	spire_v1_095_000523782	D		11
@@ -3565,6 +3566,7 @@ spire_mag_00489935	spire_v1_095_000540010	near		11
 spire_mag_00490021	spire_v1_095_000273269	D		11
 spire_mag_00490064	spire_v1_095_000540066	D		11
 spire_mag_00490067	spire_v1_095_000364922	D		11
+spire_mag_00490105	spire_v1_095_000319995	D		11
 spire_mag_00490139	specI_v4_36212	D		11
 spire_mag_00490223	spire_v1_095_000540122	D		11
 spire_mag_00490247	specI_v4_00901	D		11
@@ -5535,6 +5537,7 @@ spire_mag_00722546	spire_v1_095_000468176	D		11
 spire_mag_00722569	spire_v1_095_000556646	D		11
 spire_mag_00722578	spire_v1_095_000556650	D		11
 spire_mag_00722698	spire_v1_095_000295535	D		11
+spire_mag_00722792	spire_v1_095_000511610	D		11
 spire_mag_00722822	spire_v1_095_000503015	D		11
 spire_mag_00722843	spire_v1_095_000280375	near		11
 spire_mag_00722906	spire_v1_095_000556674	D		11
@@ -10925,6 +10928,7 @@ spire_mag_01442748	specI_v4_03659	C		11
 spire_mag_01442758	specI_v4_01681	C		11
 spire_mag_01442870	specI_v4_00516	C		11
 spire_mag_01443234	spire_v1_095_000287514	D		11
+spire_mag_01443560	specI_v4_00546	C		11
 spire_mag_01443728	specI_v4_03581	near		11
 spire_mag_01444030	specI_v4_00075	C		11
 spire_mag_01444099	specI_v4_01517	C		11
@@ -14186,6 +14190,8 @@ spire_mag_01823604	spire_v1_095_000623862	D		11
 spire_mag_01823611	spire_v1_095_000623874	D		11
 spire_mag_01823628	spire_v1_095_000623898	D		11
 spire_mag_01823706	spire_v1_095_000623922	C		11
+spire_mag_01823724	spire_v1_095_000437442	D		11
+spire_mag_01823870	spire_v1_095_000366296	D		11
 spire_mag_01823973	spire_v1_095_000624022	D		11
 spire_mag_01823974	spire_v1_095_000624026	D		11
 spire_mag_01824006	spire_v1_095_000412269	D		11
@@ -14870,7 +14876,6 @@ spire_mag_01892015	specI_v4_00061	C		11
 spire_mag_01892226	spire_v1_095_000470914	C		11
 spire_mag_01892269	spire_v1_095_000476558	C		11
 spire_mag_01905346	spire_v1_095_000259775	D		11
-spire_mag_01905358	spire_v1_095_000292752	C,D		
 spire_mag_01905411	spire_v1_095_000309514	near		11
 spire_mag_01905439	spire_v1_095_000631706	D		11
 spire_mag_01905440	spire_v1_095_000631710	near		11
@@ -16416,7 +16421,6 @@ spire_mag_02072152	specI_v4_00376	C		11
 spire_mag_02072179	specI_v4_41723	alt_code	25	4
 spire_mag_02072353	specI_v4_41724	alt_code	25	4
 spire_mag_02072983	specI_v4_01844	C		11
-spire_mag_02073285	spire_v1_095_000647270	D		
 spire_mag_02073475	specI_v4_41600	C		11
 spire_mag_02073517	spire_v1_095_000647314	C		11
 spire_mag_02073518	spire_v1_095_000647318	D		11
@@ -16930,7 +16934,6 @@ spire_mag_02181444	spire_v1_095_000481739	D		11
 spire_mag_02181500	spire_v1_095_000652422	D		11
 spire_mag_02181578	specI_v4_16241	D		11
 spire_mag_02181585	spire_v1_095_000652430	C		11
-spire_mag_02181753	spire_v1_095_000335971	C		
 spire_mag_02181820	spire_v1_095_000248793	D		11
 spire_mag_02181832	specI_v4_34648	D		11
 spire_mag_02181886	spire_v1_095_000201727	D		11
@@ -17451,7 +17454,6 @@ spire_mag_02222441	spire_v1_095_000405516	D		11
 spire_mag_02222488	specI_v4_09150	D		11
 spire_mag_02222536	spire_v1_095_000407984	D		11
 spire_mag_02222602	spire_v1_095_000657046	D		11
-spire_mag_02222622	spire_v1_095_000657054	D		
 spire_mag_02222656	specI_v4_09145	alt_code	4	4
 spire_mag_02222722	specI_v4_03779	C		11
 spire_mag_02222733	spire_v1_095_000010104	C		11
@@ -18257,7 +18259,6 @@ spire_mag_02368815	spire_v1_095_000386829	C		11
 spire_mag_02368844	spire_v1_095_000659334	D		11
 spire_mag_02368902	specI_v4_10010	D		11
 spire_mag_02368916	spire_v1_095_000659358	D		11
-spire_mag_02368941	spire_v1_095_000306722	D		
 spire_mag_02368967	spire_v1_095_000659378	D		11
 spire_mag_02368996	spire_v1_095_000659394	D		11
 spire_mag_02369027	spire_v1_095_000659406	D		11
@@ -18728,6 +18729,7 @@ spire_mag_02409230	spire_v1_095_000257837	D		11
 spire_mag_02409249	spire_v1_095_000665578	alt_code	4	4
 spire_mag_02409335	spire_v1_095_000371626	D		11
 spire_mag_02409336	spire_v1_095_000465351	D		11
+spire_mag_02409454	spire_v1_095_000465542	C		11
 spire_mag_02409499	spire_v1_095_000432283	D		11
 spire_mag_02409521	spire_v1_095_000367882	D		11
 spire_mag_02409805	spire_v1_095_000665638	D		11
@@ -20584,7 +20586,6 @@ spire_mag_02600646	specI_v4_00243	C		11
 spire_mag_02600692	specI_v4_01082	C		11
 spire_mag_02600754	specI_v4_00274	C		11
 spire_mag_02600795	spire_v1_095_000679938	C		11
-spire_mag_02600909	spire_v1_095_000679942	D		
 spire_mag_02600942	spire_v1_095_000679946	D		11
 spire_mag_02601027	spire_v1_095_000680042	D		11
 spire_mag_02601057	spire_v1_095_000680070	checkm2_4_elsewhere		4

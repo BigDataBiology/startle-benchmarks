@@ -570,7 +570,11 @@ so pin SHA-256s on first download). The API (`/api/v1`, OpenAPI spec at
 `/api/v1/openapi.json`) serves only study and sample metadata (environment,
 platform, assembly and binning statistics; `samples?has=mags&format=tsv`,
 10,000 rows a page, 120 requests a minute), which can stratify the panels by
-habitat through the MAGs' `derived_from_sample`. Not downloaded yet. Truth for the alt-code MAGs is
+habitat through the MAGs' `derived_from_sample`. `pixi run spire-fetch`
+downloads them one at a time (at most 2 requests a second: ~3.2 h, ~16 GB),
+checks that each decompresses to FASTA of SPIRE's `genome_size`, and pins
+SHA-256s in `data/spire_mag_checksums.tsv`. 85 SPIRE rows have empty
+metadata (no size, quality or table) and are never selected. Truth for the alt-code MAGs is
 lineage-based only; CheckM2 calls 11 for all 53 MAGs of Mycoplasmatales genus
 UBA3375, which needs an independent check (Codetta).
 
