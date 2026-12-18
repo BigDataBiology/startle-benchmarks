@@ -45,6 +45,9 @@ numpy = "2.5.4.*"
 # data/tool_sources.tsv.
 [feature.checkm2.dependencies]
 checkm2 = "1.1.0.*"
+# CheckM2's models are pickled with scikit-learn 1.6.1; the recipe allows any
+# later one, with which sklearn warns the results may be invalid.
+scikit-learn = "1.6.1.*"
 
 [environments]
 checkm2 = { features = ["checkm2"], no-default-feature = true }

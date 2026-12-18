@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import polars as pl
@@ -89,7 +90,9 @@ def write_proteins(fna: Path, gff_path: Path, table: int, out: Path) -> int:
 
 def checkm2_version() -> str:
     prefix = impls._pixi_env_prefix('checkm2')
-    return f'{impls._conda_version(prefix, "checkm2")}+db.{datasets.tool_source("checkm2_db").sha256[:8]}'
+    v = {pkg: impls._conda_version(prefix, pkg) for pkg in ('checkm2', 'scikit-learn', 'diamond', 'prodigal')}
+    return (f'{v["checkm2"]}+db.{datasets.tool_source("checkm2_db").sha256[:8]}'
+            f'+sklearn.{v["scikit-learn"]}+diamond.{v["diamond"]}+prodigal.{v["prodigal"]}')
 
 
 def _checkm2_database() -> Path:
@@ -102,10 +105,17 @@ def _checkm2_database() -> Path:
 def _checkm2(inputs: list[str], workdir: Path, genes: bool, threads: int) -> pl.DataFrame:
     prefix = Path(impls._pixi_env_prefix('checkm2'))
     out = workdir / 'checkm2'
-    tmp = workdir / 'tmp'
     shutil.rmtree(out, ignore_errors=True)
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
+    # A short temporary directory (system default, or $TMPDIR): CheckM2's
+    # multiprocessing manager puts a socket there, and a path under
+    # generated/ is too long for AF_UNIX. CheckM2 also unpacks the MAGs there.
+    with tempfile.TemporaryDirectory(prefix='checkm2-') as tmp:
+        report = _run_checkm2(prefix, inputs, out, tmp, workdir, genes, threads)
+    return report.select([c for c in CHECKM2_COLUMNS if c in report.columns])
+
+
+def _run_checkm2(prefix: Path, inputs: list[str], out: Path, tmp: str, workdir: Path, genes: bool,
+                 threads: int) -> pl.DataFrame:
     argv = ['env', f'PATH={prefix / "bin"}:{os.environ["PATH"]}', 'PYTHONPATH=', 'PYTHONNOUSERSITE=1',
             str(prefix / 'bin' / 'checkm2'), 'predict', '--threads', str(threads),
             '--database_path', str(_checkm2_database()), '--tmpdir', str(tmp),
@@ -117,9 +127,7 @@ def _checkm2(inputs: list[str], workdir: Path, genes: bool, threads: int) -> pl.
         p = subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT)
     if p.returncode != 0:
         raise RuntimeError(f'checkm2 failed (exit {p.returncode}); see {workdir / "checkm2.log"}')
-    report = pl.read_csv(out / 'quality_report.tsv', separator='\t', infer_schema_length=None)
-    shutil.rmtree(tmp, ignore_errors=True)
-    return report.select([c for c in CHECKM2_COLUMNS if c in report.columns])
+    return pl.read_csv(out / 'quality_report.tsv', separator='\t', infer_schema_length=None)
 
 
 def _report_rows(report: pl.DataFrame, genome_ids: list[str], caller: str) -> list[dict]:
