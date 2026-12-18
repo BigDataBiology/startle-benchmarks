@@ -19,7 +19,7 @@ KEEP = ['genome_id', 'Completeness', 'Contamination', 'Completeness_Model_Used',
 def _show(collection: str, title: str, df: pl.DataFrame, name: str) -> None:
     print(f'\n## {collection}: {title}\n')
     with pl.Config(tbl_rows=60, tbl_cols=20, tbl_width_chars=200, tbl_hide_dataframe_shape=True,
-                   tbl_formatting='MARKDOWN', float_precision=3):
+                   tbl_formatting='MARKDOWN', float_precision=3, fmt_str_lengths=60):
         print(df)
     paths.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     df.write_csv(paths.REPORTS_DIR / f'ena_{collection}_{name}.tsv', separator='\t')
