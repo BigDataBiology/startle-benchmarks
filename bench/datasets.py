@@ -38,6 +38,7 @@ import hashlib
 import os
 import shutil
 import sys
+import tarfile
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -258,6 +259,9 @@ def fetch_source(src: Source, force: bool = False) -> Path:
     return dest
 
 
+TOOL_ARCHIVES = ('.zip', '.tar.gz')
+
+
 @dataclass(frozen=True)
 class ToolSource:
     tool: str
@@ -270,8 +274,8 @@ def load_tool_sources(path: Path = paths.TOOL_SOURCES) -> list[ToolSource]:
     out = [ToolSource(r['tool'], r['url'], r['sha256'].strip(), r.get('provenance', ''))
            for r in _read_tsv(path)]
     for s in out:
-        if not s.url.endswith('.zip'):
-            raise ValueError(f'{s.tool}: only .zip tool sources are supported ({s.url})')
+        if not s.url.endswith(TOOL_ARCHIVES):
+            raise ValueError(f'{s.tool}: only .zip and .tar.gz tool sources are supported ({s.url})')
     return out
 
 
@@ -292,6 +296,27 @@ def tool_repo(tool: str) -> Path:
     return repo
 
 
+def _unpack_tool_archive(raw: Path, dest: Path, url: str) -> Path:
+    """Unpack a .zip or .tar.gz into ``dest``; return the tool's directory:
+    the archive's top-level directory if it holds only that, else ``dest``."""
+    def check(names):
+        for n in names:   # refuse absolute paths and '..'
+            if n.startswith('/') or '..' in Path(n).parts:
+                raise RuntimeError(f'{url}: unsafe path in archive: {n!r}')
+        return {n.split('/', 1)[0] for n in names}
+    if raw.name.endswith('.zip'):
+        with zipfile.ZipFile(raw) as z:
+            tops = check(z.namelist())
+            z.extractall(dest)
+    else:
+        with tarfile.open(raw, 'r:gz') as t:
+            tops = check([m.name.removeprefix('./') for m in t.getmembers() if m.name not in ('.', './')])
+            t.extractall(dest, filter='data')
+    if len(tops) == 1 and (dest / next(iter(tops))).is_dir():
+        return dest / tops.pop()
+    return dest
+
+
 def fetch_tool(src: ToolSource, force: bool = False) -> Path:
     d = paths.external_tool_dir(src.tool)
     repo = d / 'repo'
@@ -299,9 +324,11 @@ def fetch_tool(src: ToolSource, force: bool = False) -> Path:
     if repo.is_dir() and not force and stamp.exists() and stamp.read_text().split()[0] == src.sha256:
         return repo
     d.mkdir(parents=True, exist_ok=True)
-    raw = d / 'download.zip'
-    print(f'Downloading tool data {src.tool} from {src.url}', file=sys.stderr)
-    _download(src.url, raw)
+    raw = d / ('download.zip' if src.url.endswith('.zip') else 'download.tar.gz')
+    # A complete earlier download (e.g. one whose unpacking failed) is reused.
+    if not (src.sha256 and raw.exists() and _sha256(raw) == src.sha256):
+        print(f'Downloading tool data {src.tool} from {src.url}', file=sys.stderr)
+        _download(src.url, raw)
     digest = _sha256(raw)
     if not src.sha256:
         print(f'  WARNING: no checksum in {paths.TOOL_SOURCES.name}; got sha256 {digest} (add it to pin the file)',
@@ -311,17 +338,10 @@ def fetch_tool(src: ToolSource, force: bool = False) -> Path:
         raise RuntimeError(f'Checksum mismatch for {src.url}: expected {src.sha256}, got {digest}')
     tmp = d / 'unpack.tmp'
     shutil.rmtree(tmp, ignore_errors=True)
-    with zipfile.ZipFile(raw) as z:
-        tops = {n.split('/', 1)[0] for n in z.namelist()}
-        if len(tops) != 1:
-            raise RuntimeError(f'{src.url}: expected one top-level directory, got {sorted(tops)}')
-        for n in z.namelist():   # refuse absolute paths and '..'
-            if n.startswith('/') or '..' in Path(n).parts:
-                raise RuntimeError(f'{src.url}: unsafe path in archive: {n!r}')
-        z.extractall(tmp)
+    root = _unpack_tool_archive(raw, tmp, src.url)
     shutil.rmtree(repo, ignore_errors=True)
-    os.replace(tmp / tops.pop(), repo)
-    tmp.rmdir()
+    os.replace(root, repo)
+    shutil.rmtree(tmp, ignore_errors=True)
     raw.unlink()
     stamp.write_text(f'{digest}\t{src.url}\tretrieved {datetime.date.today().isoformat()}\n')
     return repo

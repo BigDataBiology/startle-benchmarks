@@ -100,3 +100,11 @@ def quickscore_stop_list(genome_id: str, ref_version) -> Path:
 REPORTS_DIR = GENERATED_DIR / 'reports'
 BENCH_JUGDIR = GENERATED_DIR / 'bench.jugdata'
 TIMING_JUGDIR = GENERATED_DIR / 'timing.jugdata'
+SPIRE_JUGDIR = GENERATED_DIR / 'spire.jugdata'
+SPIRE_OUTPUT_DIR = GENERATED_DIR / 'spire'   # bench/jug_spire.py: table detection and CheckM2 on SPIRE MAGs
+
+
+def spire_batch_dir(step: str, version: str, batch: str) -> Path:
+    """Working directory of one batch of SPIRE MAGs in one step of
+    bench/jug_spire.py, named from every task argument."""
+    return SPIRE_OUTPUT_DIR / _safe(step) / _safe(version) / _safe(batch)

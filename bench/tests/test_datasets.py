@@ -67,6 +67,47 @@ def test_fetch_tool_rejects_bad_checksum(tmp_path, monkeypatch):
     assert not (tmp_path / 'external' / 'tools' / 'm' / 'repo').exists()
 
 
+def test_fetch_tool_tar_gz(tmp_path, monkeypatch):
+    # A .tar.gz with several top-level entries (as CheckM2's database: a
+    # CONTENTS.json beside its directory) is unpacked whole; a complete
+    # earlier download whose unpacking failed is reused.
+    import hashlib
+    import io
+    import tarfile
+    archive = tmp_path / 'db.tar.gz'
+    with tarfile.open(archive, 'w:gz') as t:
+        for name, data in {'CONTENTS.json': b'{}', 'DB/x.dmnd': b'db'}.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    monkeypatch.setattr(datasets.paths, 'EXTERNAL_DIR', tmp_path / 'external')
+    d = tmp_path / 'external' / 'tools' / 'db'
+    d.mkdir(parents=True)
+    (d / 'download.tar.gz').write_bytes(archive.read_bytes())
+    monkeypatch.setattr(datasets, '_download', lambda url, dest: pytest.fail('re-downloaded'))
+    repo = datasets.fetch_tool(datasets.ToolSource('db', 'https://example.org/db.tar.gz', digest, 'test'))
+    assert (repo / 'CONTENTS.json').exists()
+    assert (repo / 'DB' / 'x.dmnd').read_bytes() == b'db'
+    assert not (d / 'download.tar.gz').exists()
+
+
+def test_fetch_tool_refuses_unsafe_tar(tmp_path, monkeypatch):
+    import hashlib
+    import io
+    import tarfile
+    archive = tmp_path / 'bad.tar.gz'
+    with tarfile.open(archive, 'w:gz') as t:
+        info = tarfile.TarInfo('top/../../evil')
+        info.size = 1
+        t.addfile(info, io.BytesIO(b'x'))
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    monkeypatch.setattr(datasets.paths, 'EXTERNAL_DIR', tmp_path / 'external')
+    monkeypatch.setattr(datasets, '_download', lambda url, dest: dest.write_bytes(archive.read_bytes()))
+    with pytest.raises(RuntimeError, match='unsafe path'):
+        datasets.fetch_tool(datasets.ToolSource('bad', 'https://example.org/bad.tar.gz', digest, 'test'))
+
+
 def test_tool_sources_are_pinned():
     for s in datasets.load_tool_sources():
         assert len(s.sha256) == 64, s.tool

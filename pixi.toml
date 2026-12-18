@@ -39,7 +39,15 @@ python = "3.12.*"
 pytorch-cpu = "2.14.1.*"
 numpy = "2.5.4.*"
 
+# CheckM2 (completeness and contamination of MAGs), run on SPIRE MAGs with
+# its own Prodigal calls and with startle's (`--genes`); bench/jug_spire.py
+# calls it in this environment. Its DIAMOND database is pinned in
+# data/tool_sources.tsv.
+[feature.checkm2.dependencies]
+checkm2 = "1.1.0.*"
+
 [environments]
+checkm2 = { features = ["checkm2"], no-default-feature = true }
 balrog = { features = ["balrog"], no-default-feature = true }
 deeprok = { features = ["deeprok"], no-default-feature = true }
 
@@ -58,6 +66,12 @@ report = "python -m bench.report"
 spire-select = "python -m bench.spire select"
 # Download the selected SPIRE MAGs (~16 GB; resumable; pins checksums in data/spire_mag_checksums.tsv).
 spire-fetch = "python -m bench.spire fetch"
+# SPIRE MAGs: startle -g auto vs CheckM2's table, and CheckM2 on Prodigal vs startle calls
+# (bench/jug_spire.py; results in generated/spire/). Several workers may run; each
+# CheckM2 task uses $CHECKM2_THREADS (default 14) threads and ~15 GB of RAM.
+spire-bench = { cmd = "jug execute --jugdir generated/spire.jugdata bench/jug_spire.py", depends-on = ["build"] }
+spire-status = "jug status --jugdir generated/spire.jugdata bench/jug_spire.py"
+spire-report = "python -m bench.spire_report"
 # Score any startle binary outside Jug (a dev loop; see bench/quickscore.py).
 quickscore = "python -m bench.quickscore"
 test-py = "pytest bench/tests"

@@ -23,6 +23,10 @@ pixi run time            # timing runs (bench/jug_timing.py): a SINGLE worker on
 pixi run spire-select   # choose SPIRE MAGs: data/spire_selection.tsv (needs the metadata from `fetch`)
 pixi run spire-fetch [--panel P] [--limit N] [--dry-run]   # download them (~16 GB, ~3 h, resumable)
 pixi run python -m bench.spire check     # re-hash downloaded MAGs against data/spire_mag_checksums.tsv
+pixi install -e checkm2  # CheckM2's environment (its database comes from `fetch`, pinned in tool_sources.tsv)
+pixi run spire-bench     # bench/jug_spire.py on the downloaded SPIRE MAGs: startle -g auto vs CheckM2's table; CheckM2 on Prodigal vs startle calls
+pixi run spire-status    # its jug status
+pixi run spire-report    # its tables (also in generated/reports/spire_*.tsv)
 pixi run quickscore BINARY [--model M] [--args '...'] [GENOME_ID ...]   # score any startle binary outside Jug (dev loop)
 pixi run test            # test-py (pytest bench/tests) and test-rs (cargo test in startle/)
 pixi run pytest bench/tests/test_evaluate.py::test_name   # a single test
@@ -36,7 +40,7 @@ CI (`.github/workflows/ci.yml`) runs only `pixi run test`.
 - `data/` is curated by hand and in git:
   - `manifest.tsv` lists the genomes, with translation table and initiation class;
   - `sources.tsv` gives the pinned URL, SHA-256 and provenance of each file, by role (`genome`, `reference`, `verified`, `silver`);
-  - `tool_sources.tsv` does the same for tool data, such as Balrog's model weights;
+  - `tool_sources.tsv` does the same for tool data (a `.zip` or `.tar.gz` holding one directory), such as Balrog's model weights and CheckM2's DIAMOND database;
   - `collection_sources.tsv` does the same for the metadata tables of MAG collections (SPIRE), kept compressed as downloaded in `external/collections/<collection>/`;
   - `spire_lineages.tsv` lists, by hand, the lineages the SPIRE selection treats specially (`alt_code`: a code other than 11 in the literature; `near`: related table-11 lineages, the hard negatives);
   - two files in `data/` are written by scripts, and committed: `spire_selection.tsv`, by `pixi run spire-select` (`bench/spire.py`), which chooses the SPIRE MAGs from the pinned metadata, deterministically (hash of seed and ID), and downloads nothing (re-run it after changing the lineage table or the panel sizes); and `spire_mag_checksums.tsv`, by `pixi run spire-fetch`, which downloads the selected MAGs into `external/collections/spire/mags/` and, since SPIRE publishes no checksums, pins each MAG's SHA-256 on its first download (later downloads must match).
@@ -53,6 +57,8 @@ CI (`.github/workflows/ci.yml`) runs only `pixi run test`.
    Startle variants run as their own tasks (`run_startle`, `run_startle_oracle`, and `time_startle` for timing), and the other tools as `run_impl`, `run_impl_oracle` and `time_impl`. The jugfiles go through `tasks.run_task`, `tasks.run_oracle_task` and `tasks.time_task`, which pick the task. This lets startle results be redone without touching the slow tools (Balrog takes ~10 min per genome; deeprok, single-threaded, ~30 min): `pixi run jug invalidate --name 'run_startle*' --jugdir generated/bench.jugdata bench/jugfile.py`. Their evaluations and the summary follow as dependent tasks. Rebuilding the binary invalidates them anyway (its hash is the version); explicit invalidation is for anything else that changes their output.
 3. The `impls.COMPARE` pairs (prodigal vs pyrodigal) go through `compare_runs` as a sanity check.
 4. `summarize` collects everything, and `bench/report.py` reads the result.
+
+**SPIRE MAGs** (`bench/jug_spire.py`, tasks in `bench/spire_tasks.py`, own jugdir `generated/spire.jugdata`): on the selected MAGs that are downloaded, in batches, (1) `startle -g auto` with two models, its choice and coding densities against CheckM2's table in SPIRE's metadata; (2) CheckM2 (its own environment) on its own Prodigal calls, and with `--genes` on startle's proteins, translated by `bench/codes.py` as Prodigal writes them, under the table CheckM2 chose in its Prodigal run, so only the gene calls differ. `bench/spire_report.py` reads `generated/spire/*.tsv`. A CheckM2 task uses `$CHECKM2_THREADS` (default 14) threads and DIAMOND's ~15 GB, so run one worker for those; the startle tasks can take several (`jug execute --target bench.spire_tasks.startle_auto ...`).
 
 **Quick scoring** (`bench/quickscore.py`): runs any startle binary, such as a build in another worktree, with any arguments on the genomes, full and oracle mode, and prints the evaluator's main metrics per genome. Same evaluation code as the benchmark, but no Jug, no caching, no `impls.py` registration and single wall-clock times; it does not touch the benchmark's binary or Jug stores, so it can run alongside the benchmark. Use it to try a model variant before registering it; results for the record come from the benchmark.
 

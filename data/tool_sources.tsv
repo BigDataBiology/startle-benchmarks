@@ -1,2 +1,3 @@
 tool	url	sha256	provenance
 balrog_models	https://github.com/Markusjsommer/balrog_models/archive/34d46832e56ee81baec1a36b95ebe454bf874aca.zip	0d79a7dde4f8778d0f832b8bbe45e1afc812253d5fcc17878bd2f94ccdd96507	Balrog torch.hub models (geneTCN, tisTCN), commit 34d4683 (main on 2026-12-15); MIT
+checkm2_db	https://zenodo.org/records/14897628/files/checkm2_database.tar.gz	611a250b8876fb66247f6378e6eb46b5bdcee7eed8866ad7e4d63571e53920d6	CheckM2 DIAMOND database v3 (uniref100.KO.1.dmnd) for CheckM2 >= 1.1.0, DOI 10.5281/zenodo.14897628 (Zenodo md5 07c10655620843b517d0df0c160d911f); CheckM2 also checks the .dmnd against its own hashes; GPL-3.0
