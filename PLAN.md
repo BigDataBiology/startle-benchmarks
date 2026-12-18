@@ -338,6 +338,38 @@ pyrodigal (see below).
 - Possibly other fast finders (orfipy, FragGeneScanRs), if available on
   bioconda.
 
+### First results: CheckM2 on SPIRE MAGs (2026-12-18)
+
+The same 3,754 MAGs (CheckM2 1.1.0, database v3; `bench/jug_spire.py`, run
+on the HPC). Baseline: CheckM2 on its own Prodigal calls. It matches SPIRE's
+published estimates (median difference 0) and picks SPIRE's table for all
+MAGs. Against it, CheckM2 `--genes` on startle's proteins:
+
+| startle                                   | genes vs Prodigal | Δ completeness (median / mean) | \|Δ\| > 10 | Δ contamination (median) | tier changes |
+|-------------------------------------------|-------------------|--------------------------------|-----------|--------------------------|--------------|
+| longest, CheckM2's table (8f813e4)         | 1.40×             | −2.6 / −5.1                    | 14.7%     | +0.05                    | 795 (764 down) |
+| -mix-length, `-g auto` (112567c)           | 1.00×             | 0.0 / −0.0                     | 1.2%      | 0.00                     | 112          |
+| ... where startle picks CheckM2's table (3,679) | 1.00×        | 0.00 / −0.01 (r = 0.996)       | 0.4%      | 0.00                     | 78           |
+| ... where it does not (75; CheckM2 4 → startle 11) | 2.08×     | +0.25 / −0.66                  | 41%       | +1.27                    |              |
+
+- With a real gene model, CheckM2 does not notice the change of gene
+  caller. Its estimates move only where the table differs: 72 of the 75 are
+  CheckM2's table-4 calls outside known lineages, including 15
+  Proteobacteria, which use table 11. There, CheckM2's estimates swing both
+  ways (17 MAGs gain more than 10 points, 14 lose more than 10).
+- `longest` over-calls genes and shifts the features CheckM2 takes from
+  proteins. Completeness drops, most on table-25 lineages (median −5.1),
+  and 588 of 1,509 high-quality MAGs drop a tier. Its few large gains are
+  artefacts on the suspect table-4 MAGs (to 100% completeness, with
+  contamination up to 16–31%).
+- CheckM2 picks between two models, a general gradient boost and a
+  specific neural network, from the input features. Gene calls that move
+  the features flip that choice for some MAGs (10% with `longest`, 2.7%
+  with the full model), and those MAGs change most.
+- What CheckM2 takes from `--genes` input: CDS count, total protein length
+  and amino-acid composition, plus the KO annotations. It reports no
+  coding density, contig statistics or gene count then.
+
 ### `startle --fast`
 
 The candidate fast configurations, and the output they need (protein FASTA
@@ -578,6 +610,29 @@ metadata (no size, quality or table) and are never selected. Truth for the alt-c
 lineage-based only; CheckM2 calls 11 for all 53 MAGs of Mycoplasmatales genus
 UBA3375, which needs an independent check (Codetta).
 
+*Table detection, 2026-12-18* (`bench/jug_spire.py`; 3,754 MAGs of the
+alt_code, checkm2_4_elsewhere and near panels downloaded, 209 give HTTP 404).
+`startle -g auto` (CheckM's rule on startle's own densities) against
+CheckM2's call in SPIRE:
+
+| model   | group                         |    n | CheckM2 → 4 | startle → 4 | agree |
+|---------|-------------------------------|------|-------------|-------------|-------|
+| `-mix`  | table 25 (Abscond., BD1-5)    | 1439 | 1439        | 1437        | 1437  |
+| `-mix`  | table 4 (Mycoplasmatales)     |  634 |  577        |  577        |  634  |
+| `-mix`  | related table-11 lineages     | 1572 |    0        |    0        | 1572  |
+| `-mix`  | CheckM2 4 elsewhere           |  109 |  109        |   38        |   38  |
+| longest | table 25                      | 1439 | 1439        | 1188        | 1188  |
+
+With a real gene model, startle reproduces CheckM2 except on 71 of its 109
+table-4 calls outside known lineages. Those are large, fragmented and
+contaminated MAGs (median 3.8 Mb, 608 contigs, 7.4% contamination), whose
+density does not rise under table 4 (median −0.04), and they include
+Enterobacterales and Pseudomonadales: likely false positives of the rule on
+Prodigal's calls. The 38 kept are Codetta candidates: Coriobacteriales,
+Paceibacteria UBA6257 and UBA9983_A, and Gracilibacteria GCA-2401425 (gain
+0.47). UBA3375's gain under table 4 is 0.000 ± 0.001, so it likely uses table 11.
+`longest` separates the tables too weakly.
+
 - **C. 10,000 random MAGs from SPIRE.** The distribution users actually see:
   dominated by common species, habitats and quality levels as they occur.
   SPIRE is almost all Illumina, so C has a long-read companion, **C-LR**:
@@ -691,5 +746,7 @@ excluded from the reference sets and counted, so the exclusions stay visible.
 - Is GeneMarkS-2's licence compatible with including it in a published
   benchmark?
 - Downstream: does each tool call the `prodigal` binary or pyrodigal, and
-  in which mode? What does CheckM2 compute from `--genes` input when it has
-  no nucleotide sequence (coding density needs the genome length)?
+  in which mode? (CheckM2: the `prodigal` binary, `-p single`, or `-p meta`
+  under 100 kb, with `-m`; from `--genes` input it uses CDS count, protein
+  length and amino-acid composition, without coding density: see the
+  first results above.)
