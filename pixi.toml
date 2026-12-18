@@ -92,6 +92,11 @@ spire-report = "python -m bench.spire_report"
 # [--from DIR]` downloads the MAGs (or copies them from DIR) and pins their checksums.
 ena-list = "python -m bench.ena_mags list"
 ena-fetch = "python -m bench.ena_mags fetch"
+# CheckM2 on the downloaded ENA MAGs, on Prodigal vs startle calls (bench/jug_ena.py;
+# results in generated/ena/<collection>/); one CheckM2 worker per machine (~15 GB of RAM).
+ena-bench = "jug execute --jugdir generated/ena.jugdata bench/jug_ena.py"
+ena-status = "jug status --jugdir generated/ena.jugdata bench/jug_ena.py"
+ena-report = "python -m bench.ena_report"
 # Score any startle binary outside Jug (a dev loop; see bench/quickscore.py).
 quickscore = "python -m bench.quickscore"
 test-py = "pytest bench/tests"

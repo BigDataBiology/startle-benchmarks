@@ -150,6 +150,18 @@ def codetta_output(version: str, genome_id: str) -> Path:
 def codetta_workdir(version: str, genome_id: str) -> Path:
     return CODETTA_DIR / _codetta_safe(version) / 'work' / _codetta_safe(genome_id)
 SPIRE_OUTPUT_DIR = GENERATED_DIR / 'spire'   # bench/jug_spire.py: table detection and CheckM2 on SPIRE MAGs
+ENA_JUGDIR = GENERATED_DIR / 'ena.jugdata'   # bench/jug_ena.py: CheckM2 on ENA MAG collections
+
+
+def ena_output_dir(collection: str) -> Path:
+    """Results of bench/jug_ena.py for one ENA MAG collection."""
+    return GENERATED_DIR / 'ena' / _safe(collection)
+
+
+def ena_batch_dir(collection: str, step: str, version: str, batch: str) -> Path:
+    """Working directory of one batch of an ENA collection's MAGs in one step
+    of bench/jug_ena.py, named from every task argument."""
+    return ena_output_dir(collection) / _safe(step) / _safe(version) / _safe(batch)
 
 
 def spire_batch_dir(step: str, version: str, batch: str) -> Path:
