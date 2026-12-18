@@ -29,6 +29,21 @@ CHECKM2_COLUMNS = ['Name', 'Completeness', 'Contamination', 'Completeness_Model_
                    'Total_Coding_Sequences']
 
 
+def downloaded_mags() -> list[str]:
+    """The selected MAGs that are downloaded (pinned and present), sorted."""
+    from . import spire
+    ids = sorted(g for g in spire.load_pins() if paths.spire_mag(g).exists())
+    if not ids:
+        raise SystemExit('No SPIRE MAGs downloaded: run `pixi run spire-fetch`')
+    return ids
+
+
+def batches(ids: list[str], size: int):
+    """(name, ids) per batch of ``size``; the name spans the batch's first and last IDs."""
+    for i in range(0, len(ids), size):
+        yield f'{ids[i]}..{ids[min(i + size, len(ids)) - 1]}', ids[i:i + size]
+
+
 def parse_auto_comment(gff_path) -> tuple[int, float, float]:
     """(table, density under 11, density under 4) from startle's `-g auto` comment."""
     with open(gff_path) as f:
@@ -182,6 +197,36 @@ def checkm2_startle(model: str, startle_version: str, version: str, batch: str, 
     rows = _report_rows(report, list(tables), f'startle-{model}')
     for r in rows:
         r['Translation_Table_Used'] = tables[r['genome_id']]
+    shutil.rmtree(faa_dir)
+    return rows
+
+
+@TaskGenerator
+def checkm2_startle_auto(model: str, startle_version: str, version: str, batch: str,
+                         genome_ids: list[str]) -> list[dict]:
+    """CheckM2 on startle's proteins (`--genes`) with startle choosing the
+    table itself (`-g auto`): startle as a user would run it, table choice
+    and gene calls together. Independent of the Prodigal run. Each row also
+    has startle's choice and coding densities."""
+    _check_startle(startle_version)
+    if checkm2_version() != version:
+        raise RuntimeError('CheckM2 changed since the task graph was built; re-run jug')
+    d = paths.spire_batch_dir(f'checkm2-startle-auto-{model}', f'{version}+startle.{startle_version}', batch)
+    faa_dir = d / 'proteins'
+    shutil.rmtree(faa_dir, ignore_errors=True)
+    faa_dir.mkdir(parents=True)
+    auto = {}
+    for gid in genome_ids:
+        gff_path = d / f'{gid}.gff'
+        _startle(paths.spire_mag(gid), gff_path, 'auto', model)
+        table, d11, d4 = parse_auto_comment(gff_path)
+        write_proteins(paths.spire_mag(gid), gff_path, table, faa_dir / f'{gid}.faa')
+        gff_path.unlink()
+        auto[gid] = {'Translation_Table_Used': table, 'density_11': d11, 'density_4': d4}
+    report = _checkm2([str(faa_dir)], d, genes=True)
+    rows = _report_rows(report, genome_ids, f'startle-{model}-auto')
+    for r in rows:
+        r.update(auto[r['genome_id']])
     shutil.rmtree(faa_dir)
     return rows
 

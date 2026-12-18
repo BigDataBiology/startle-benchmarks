@@ -7,27 +7,22 @@ SPIRE does not serve are skipped. Results: generated/spire/*.tsv, read by
 `python -m bench.spire_report`.
 
     pixi run spire-bench      # jug execute; CheckM2 tasks use $CHECKM2_THREADS (default 14) each
+
+bench/jug_spire_auto.py is the parallel test with startle choosing the table.
 """
 
-from bench import impls, paths, spire, spire_tasks
+from bench import impls, spire_tasks
+from bench.spire_tasks import batches
 
 AUTO_MODELS = ['longest', 'coding-start-context-mix']
 CHECKM2_MODELS = ['longest']
 AUTO_BATCH = 100
 CHECKM2_BATCH = 200
 
-pins = spire.load_pins()
-genome_ids = sorted(g for g in pins if paths.spire_mag(g).exists())
-if not genome_ids:
-    raise SystemExit('No SPIRE MAGs downloaded: run `pixi run spire-fetch`')
+genome_ids = spire_tasks.downloaded_mags()
 
 startle_version = impls.get('startle-longest').version()
 checkm2_version = spire_tasks.checkm2_version()
-
-
-def batches(ids, size):
-    for i in range(0, len(ids), size):
-        yield f'{ids[i]}..{ids[min(i + size, len(ids)) - 1]}', ids[i:i + size]
 
 
 auto = []

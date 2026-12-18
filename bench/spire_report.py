@@ -69,8 +69,13 @@ def checkm2_report(meta: pl.DataFrame) -> None:
         print(f'{f} missing: run `pixi run spire-bench`', file=sys.stderr)
         return
     c = pl.read_csv(f, separator='\t', infer_schema_length=None)
+    # bench/jug_spire_auto.py: startle choosing the table itself (-g auto).
+    f_auto = paths.SPIRE_OUTPUT_DIR / 'checkm2_startle_auto.tsv'
+    if f_auto.exists():
+        c = pl.concat([c, pl.read_csv(f_auto, separator='\t', infer_schema_length=None)], how='diagonal_relaxed')
     base = c.filter(pl.col('caller') == 'prodigal')
-    keep = ['genome_id', 'Completeness', 'Contamination', 'Completeness_Model_Used', 'Total_Coding_Sequences']
+    keep = ['genome_id', 'Completeness', 'Contamination', 'Completeness_Model_Used', 'Total_Coding_Sequences',
+            'Translation_Table_Used']
     # Our CheckM2 (Prodigal) against SPIRE's published CheckM2 values: the
     # scale of differences between CheckM2 versions and databases.
     vs_spire = (base.join(meta, on='genome_id')
@@ -87,6 +92,7 @@ def checkm2_report(meta: pl.DataFrame) -> None:
                            d_cont=pl.col('Contamination_alt') - pl.col('Contamination'),
                            tier=tier(pl.col('Completeness'), pl.col('Contamination')),
                            tier_alt=tier(pl.col('Completeness_alt'), pl.col('Contamination_alt')),
+                           same_table=pl.col('Translation_Table_Used_alt') == pl.col('Translation_Table_Used'),
                            caller=pl.lit(caller)))
         rows.append(j)
     if not rows:
@@ -112,6 +118,9 @@ def checkm2_report(meta: pl.DataFrame) -> None:
           f'{vs_spire.height} MAGs.')
     _show('CheckM2 on startle calls minus CheckM2 on its Prodigal calls, by group',
           summary(j, ['caller', 'group']), 'checkm2_startle_vs_prodigal')
+    _show('... by whether startle used the table CheckM2 chose (always, except with -g auto)',
+          summary(j, ['caller', 'same_table', 'Translation_Table_Used', 'Translation_Table_Used_alt']),
+          'checkm2_by_table')
     _show('... by CheckM2 model (Prodigal run\'s choice) and whether the startle run used the same model',
           summary(j.with_columns(same_model=pl.col('Completeness_Model_Used') == pl.col('Completeness_Model_Used_alt')),
                   ['caller', 'Completeness_Model_Used', 'same_model']), 'checkm2_by_model')
