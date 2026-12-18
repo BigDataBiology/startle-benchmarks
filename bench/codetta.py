@@ -75,13 +75,17 @@ def prepare(v: str) -> str:
 
 
 def genome_fasta(genome_id: str, source: str) -> Path:
-    """A genome's FASTA: `spire` (a downloaded SPIRE MAG) or `reference`
-    (a benchmark genome). Resolved when a task runs, so that task hashes do
+    """A genome's FASTA: `spire` (a downloaded SPIRE MAG), `reference`
+    (a benchmark genome) or `ena:<collection>` (a MAG of an ENA collection,
+    by MAG name; see bench/ena_mags.py). Resolved when a task runs, so that task hashes do
     not hold machine-specific paths."""
     if source == 'spire':
         return paths.spire_mag(genome_id)
     if source == 'reference':
         return datasets.genome_files(genome_id).genome
+    if source.startswith('ena:'):
+        from . import ena_tasks
+        return ena_tasks.downloaded_mags(source[len('ena:'):])[genome_id]
     raise ValueError(f'Unknown genome source {source!r}')
 
 
