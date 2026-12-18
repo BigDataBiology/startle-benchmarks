@@ -192,13 +192,14 @@ def checkm2_startle(model: str, startle_version: str, version: str, batch: str, 
         gid, table = r['genome_id'], int(r['Translation_Table_Used'])
         gff_path = d / f'{gid}.gff'
         _startle(paths.spire_mag(gid), gff_path, table, model, startle_version)
-        write_proteins(paths.spire_mag(gid), gff_path, table, faa_dir / f'{gid}.faa')
+        n = write_proteins(paths.spire_mag(gid), gff_path, table, faa_dir / f'{gid}.faa')
         gff_path.unlink()
-        tables[gid] = table
+        tables[gid] = (table, n)
     report = _checkm2([str(faa_dir)], d, genes=True)
     rows = _report_rows(report, list(tables), f'startle-{model}')
     for r in rows:
-        r['Translation_Table_Used'] = tables[r['genome_id']]
+        # With --genes CheckM2 reports no gene count: ours.
+        r['Translation_Table_Used'], r['Total_Coding_Sequences'] = tables[r['genome_id']]
     shutil.rmtree(faa_dir)
     return rows
 
@@ -222,9 +223,11 @@ def checkm2_startle_auto(model: str, startle_version: str, version: str, batch: 
         gff_path = d / f'{gid}.gff'
         _startle(paths.spire_mag(gid), gff_path, 'auto', model, startle_version)
         table, d11, d4 = parse_auto_comment(gff_path)
-        write_proteins(paths.spire_mag(gid), gff_path, table, faa_dir / f'{gid}.faa')
+        n = write_proteins(paths.spire_mag(gid), gff_path, table, faa_dir / f'{gid}.faa')
         gff_path.unlink()
-        auto[gid] = {'Translation_Table_Used': table, 'density_11': d11, 'density_4': d4}
+        # With --genes CheckM2 reports no gene count: ours.
+        auto[gid] = {'Translation_Table_Used': table, 'density_11': d11, 'density_4': d4,
+                     'Total_Coding_Sequences': n}
     report = _checkm2([str(faa_dir)], d, genes=True)
     rows = _report_rows(report, genome_ids, f'startle-{model}-auto')
     for r in rows:
