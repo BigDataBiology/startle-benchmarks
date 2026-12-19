@@ -32,13 +32,21 @@ CHECKM2_COLUMNS = ['Name', 'Completeness', 'Contamination', 'Completeness_Model_
                    'Total_Coding_Sequences']
 
 
-def downloaded_mags() -> list[str]:
-    """The selected MAGs that are downloaded (pinned and present), sorted."""
+def downloaded_mags(panels=None, exclude=None) -> list[str]:
+    """The selected MAGs that are downloaded (pinned and present), sorted;
+    with ``panels``, only those in any of these panels, and with ``exclude``,
+    none in any of those."""
     from . import spire
     ids = sorted(g for g in spire.load_pins() if paths.spire_mag(g).exists())
     if not ids:
         raise SystemExit('No SPIRE MAGs downloaded: run `pixi run spire-fetch`')
-    return ids
+    if panels is None and exclude is None:
+        return ids
+    sel = pl.read_csv(paths.SPIRE_SELECTION, separator='\t', columns=['genome_id', 'panels'])
+    tags = {g: set(p.split(',')) for g, p in sel.iter_rows()}
+    return [g for g in ids
+            if (panels is None or tags[g] & set(panels))
+            and (exclude is None or not tags[g] & set(exclude))]
 
 
 def batches(ids: list[str], size: int):

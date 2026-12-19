@@ -9,7 +9,11 @@ controls, and on the benchmark genomes.
 
 Runs on the selected MAGs that are downloaded (`pixi run spire-fetch`); MAGs
 SPIRE does not serve are skipped. Results: generated/spire/*.tsv, read by
-`python -m bench.spire_report`.
+`python -m bench.spire_report`. The MAGs of the lineage panels (alt_code,
+near, checkm2_4_elsewhere; some are also in C or D) and those only in the
+scale panels (C, D) are batched apart, into their own tables (`*_scale.tsv`
+for the latter), so that downloading more scale-panel MAGs leaves the
+lineage-panel batches, and the Codetta selection made from them, in place.
 
     pixi run spire-bench      # jug execute; CheckM2 tasks use $CHECKM2_THREADS (default 14) each
 
@@ -35,7 +39,9 @@ CHECKM2_AUTO_MODELS = ['coding-start-context-mix-length']  # -g auto
 AUTO_BATCH = 100
 CHECKM2_BATCH = 200
 
-genome_ids = spire_tasks.downloaded_mags()
+LINEAGE_PANELS = ['alt_code', 'near', 'checkm2_4_elsewhere']
+genome_ids = spire_tasks.downloaded_mags(panels=LINEAGE_PANELS)
+scale_ids = spire_tasks.downloaded_mags(exclude=LINEAGE_PANELS)
 checkm2_version = spire_tasks.checkm2_version()
 
 auto = []
@@ -55,6 +61,27 @@ for model in CHECKM2_AUTO_MODELS:
     for name, ids in batches(genome_ids, CHECKM2_BATCH):
         checkm2.append(spire_tasks.checkm2_startle_auto(model, STARTLE_112567C, checkm2_version, name, ids))
 checkm2_table = spire_tasks.write_table(checkm2, 'checkm2')
+
+# Scale panels (C: uniform; D: one per species), the same parts and builds,
+# for a representative comparison. The two sets of MAGs are disjoint, so
+# their batch names (first..last ID) are too.
+scale_auto = []
+for model in AUTO_MODELS:
+    for name, ids in batches(scale_ids, AUTO_BATCH):
+        scale_auto.append(spire_tasks.startle_auto(model, STARTLE_8F813E4, name, ids))
+spire_tasks.write_table(scale_auto, 'startle_auto_scale')
+
+scale_baseline = {}
+for name, ids in batches(scale_ids, CHECKM2_BATCH):
+    scale_baseline[name] = spire_tasks.checkm2_prodigal(checkm2_version, name, ids)
+scale_checkm2 = list(scale_baseline.values())
+for model in CHECKM2_MODELS:
+    for name, base in scale_baseline.items():
+        scale_checkm2.append(spire_tasks.checkm2_startle(model, STARTLE_8F813E4, checkm2_version, name, base))
+for model in CHECKM2_AUTO_MODELS:
+    for name, ids in batches(scale_ids, CHECKM2_BATCH):
+        scale_checkm2.append(spire_tasks.checkm2_startle_auto(model, STARTLE_112567C, checkm2_version, name, ids))
+spire_tasks.write_table(scale_checkm2, 'checkm2_scale')
 
 # Codetta: an independent check of the table, from Pfam alignments, on the
 # MAGs where startle and CheckM2 disagree or the lineage is doubtful, on

@@ -39,12 +39,28 @@ def _show(title: str, df: pl.DataFrame, name: str) -> None:
     df.write_csv(paths.REPORTS_DIR / f'spire_{name}.tsv', separator='\t')
 
 
+def _read(name: str) -> pl.DataFrame | None:
+    """generated/spire/<name>.tsv (lineage panels) and <name>_scale.tsv (MAGs
+    only in the scale panels), whichever exist, concatenated."""
+    fs = [f for f in (paths.SPIRE_OUTPUT_DIR / f'{name}.tsv', paths.SPIRE_OUTPUT_DIR / f'{name}_scale.tsv')
+          if f.exists()]
+    if not fs:
+        print(f'{paths.SPIRE_OUTPUT_DIR / name}.tsv missing: run `pixi run spire-bench`', file=sys.stderr)
+        return None
+    return pl.concat([pl.read_csv(f, separator='\t', infer_schema_length=None) for f in fs], how='diagonal_relaxed')
+
+
+def _scale_panels(df: pl.DataFrame) -> pl.DataFrame:
+    """One row per row of ``df`` and scale panel (C, D) its MAG is in, as ``panel``."""
+    return (df.with_columns(panel=pl.col('panels').str.split(',')).explode('panel')
+            .filter(pl.col('panel').is_in(['C', 'D'])))
+
+
 def auto_report(meta: pl.DataFrame) -> None:
-    f = paths.SPIRE_OUTPUT_DIR / 'startle_auto.tsv'
-    if not f.exists():
-        print(f'{f} missing: run `pixi run spire-bench`', file=sys.stderr)
+    auto = _read('startle_auto')
+    if auto is None:
         return
-    auto = pl.read_csv(f, separator='\t').join(meta, on='genome_id', how='left')
+    auto = auto.join(meta, on='genome_id', how='left')
     auto = auto.with_columns(gain=pl.col('density_4') - pl.col('density_11'))
     agree = (auto.group_by('model', 'group')
              .agg(n=pl.len(),
@@ -56,6 +72,13 @@ def auto_report(meta: pl.DataFrame) -> None:
                   median_d4=pl.col('density_4').median())
              .sort('model', 'group'))
     _show('startle -g auto against CheckM2 (SPIRE metadata), by lineage group', agree, 'auto_agreement')
+    _show('... in the scale panels (C: uniform over MAGs; D: one MAG per species)',
+          _scale_panels(auto).group_by('model', 'panel')
+          .agg(n=pl.len(),
+               checkm2_4=(pl.col('checkm2_table') == 4).sum(),
+               startle_4=(pl.col('table') == 4).sum(),
+               agree=(pl.col('table') == pl.col('checkm2_table')).sum())
+          .sort('model', 'panel'), 'auto_agreement_scale')
     dis = (auto.filter(pl.col('table') != pl.col('checkm2_table'))
            .group_by('model', 'group', 'order', 'checkm2_table', 'table')
            .agg(n=pl.len(), median_gain=pl.col('gain').median())
@@ -64,11 +87,9 @@ def auto_report(meta: pl.DataFrame) -> None:
 
 
 def checkm2_report(meta: pl.DataFrame) -> None:
-    f = paths.SPIRE_OUTPUT_DIR / 'checkm2.tsv'
-    if not f.exists():
-        print(f'{f} missing: run `pixi run spire-bench`', file=sys.stderr)
+    c = _read('checkm2')
+    if c is None:
         return
-    c = pl.read_csv(f, separator='\t', infer_schema_length=None)
     base = c.filter(pl.col('caller') == 'prodigal')
     keep = ['genome_id', 'Completeness', 'Contamination', 'Completeness_Model_Used', 'Total_Coding_Sequences',
             'Translation_Table_Used']
@@ -114,6 +135,13 @@ def checkm2_report(meta: pl.DataFrame) -> None:
           f'{vs_spire.height} MAGs.')
     _show('CheckM2 on startle calls minus CheckM2 on its Prodigal calls, by group',
           summary(j, ['caller', 'group']), 'checkm2_startle_vs_prodigal')
+    scale = _scale_panels(j)
+    if scale.height:
+        _show('... in the scale panels (C: uniform over MAGs; D: one MAG per species)',
+              summary(scale, ['caller', 'panel']), 'checkm2_startle_vs_prodigal_scale')
+        _show('Quality tier in the scale panels (CheckM2 on Prodigal → on startle)',
+              scale.group_by('caller', 'panel', 'tier', 'tier_alt').agg(n=pl.len())
+              .sort('caller', 'panel', 'tier', 'tier_alt'), 'checkm2_tiers_scale')
     _show('... by whether startle used the table CheckM2 chose (always, except with -g auto)',
           summary(j, ['caller', 'same_table', 'Translation_Table_Used', 'Translation_Table_Used_alt']),
           'checkm2_by_table')

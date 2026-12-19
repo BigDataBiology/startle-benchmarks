@@ -58,9 +58,13 @@ def test_checkm2_report(tmp_path, monkeypatch, capsys):
     auto = [dict(genome_id=g, caller='startle-m-auto', Completeness=81.0, Contamination=2.0,
                  Translation_Table_Used=t, density_11=0.9, density_4=0.8, **base)
             for g, t in zip(ids, [11, 11, 4])]
-    # As spire_tasks.write_table writes it: one table, columns of all callers.
-    pl.DataFrame(rows + auto, infer_schema_length=None).write_csv(tmp_path / 'checkm2.tsv', separator='\t')
+    # As spire_tasks.write_table writes it: one table, columns of all callers;
+    # MAGs only in the scale panels (here c) in their own table.
+    df = pl.DataFrame(rows + auto, infer_schema_length=None)
+    df.filter(pl.col('genome_id') != 'c').write_csv(tmp_path / 'checkm2.tsv', separator='\t')
+    df.filter(pl.col('genome_id') == 'c').write_csv(tmp_path / 'checkm2_scale.tsv', separator='\t')
     meta = pl.DataFrame({'genome_id': ids, 'group': ['other', 'checkm2_4_elsewhere', 'expected 4'],
+                         'panels': ['C,near', 'checkm2_4_elsewhere', 'C,D'],
                          'order': ['o1', 'o2', 'o3'], 'completeness': [80.0] * 3,
                          'contamination': [2.0] * 3, 'checkm2_table': [11, 4, 4]})
     spire_report.checkm2_report(meta)
@@ -70,6 +74,9 @@ def test_checkm2_report(tmp_path, monkeypatch, capsys):
     assert by_table.filter(pl.col('caller') == 'startle-longest')['same_table'].all()
     s = pl.read_csv(tmp_path / 'reports' / 'spire_checkm2_startle_vs_prodigal.tsv', separator='\t')
     assert s.filter(pl.col('caller') == 'startle-longest')['comp_median'].to_list() == [10.0] * 3
+    scale = pl.read_csv(tmp_path / 'reports' / 'spire_checkm2_startle_vs_prodigal_scale.tsv', separator='\t')
+    longest = scale.filter(pl.col('caller') == 'startle-longest')
+    assert longest['panel'].to_list() == ['C', 'D'] and longest['n'].to_list() == [2, 1]
 
 
 def test_write_table_mixed_columns(tmp_path, monkeypatch):
@@ -101,3 +108,19 @@ def test_startle_builds(tmp_path, monkeypatch):
     with pytest.raises(FileNotFoundError):
         impls.startle_build('0' * 16)
     impls.startle_build.cache_clear()
+
+
+def test_downloaded_mags_panels(tmp_path, monkeypatch):
+    from bench import paths, spire
+    sel = tmp_path / 'sel.tsv'
+    sel.write_text('genome_id\tpanels\n'
+                   'm1\tC\nm2\tC,near\nm3\talt_code\nm4\tD\nm5\tD\n')
+    monkeypatch.setattr(paths, 'SPIRE_SELECTION', sel)
+    monkeypatch.setattr(spire, 'load_pins', lambda: dict.fromkeys(['m1', 'm2', 'm3', 'm4', 'm5']))
+    for g in ['m1', 'm2', 'm3', 'm4']:    # m5 not downloaded
+        (tmp_path / f'{g}.fa.gz').touch()
+    monkeypatch.setattr(paths, 'spire_mag', lambda g: tmp_path / f'{g}.fa.gz')
+    lineage = ['alt_code', 'near', 'checkm2_4_elsewhere']
+    assert spire_tasks.downloaded_mags() == ['m1', 'm2', 'm3', 'm4']
+    assert spire_tasks.downloaded_mags(panels=lineage) == ['m2', 'm3']
+    assert spire_tasks.downloaded_mags(exclude=lineage) == ['m1', 'm4']
