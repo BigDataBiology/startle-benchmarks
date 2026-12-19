@@ -87,7 +87,7 @@ Each part of `bench/jug_spire.py` names the startle build it uses by version (th
 - Each gene caller is a CLI that takes a FASTA file (possibly several contigs), a translation table and an output path, plus optionally `--stops` for oracle-stop mode.
 - It writes GFF3 CDS features in 1-based inclusive coordinates that include the stop codon, with `partial` flags for genes running off contig edges.
 - To add a caller, add an `Impl` to `IMPLS` and its name to `BENCHMARKED`.
-- Startle variants are registered as `startle-<model>` (`startle-longest` and `startle-atg`, the Phase 2 baselines; `startle-coding`, `startle-coding-start`, `startle-coding-start-context`, `startle-coding-start-context-mix` and `startle-coding-start-context-mix-length`, Phase 3), each passing its `--model` flag.
+- Startle variants are registered as `startle-<model>` (`startle-longest` and `startle-atg`, the Phase 2 baselines; `startle-coding`, `startle-coding-start`, `startle-coding-start-context`, `startle-coding-start-context-mix` and `startle-coding-start-context-mix-length`, Phase 3; `startle-coding-start-context-mix-length-beta`, Phase 4), each passing its `--model` flag.
 
 **Evaluation** (`bench/reference.py`, `bench/evaluate.py`):
 - Genes are identified by their 3′ key, `(seqid, strand, stop coordinate)`. On `+` that is the GFF `end`, on `−` the GFF `start`.
