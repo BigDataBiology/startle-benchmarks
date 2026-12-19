@@ -149,6 +149,19 @@ def codetta_output(version: str, genome_id: str) -> Path:
 
 def codetta_workdir(version: str, genome_id: str) -> Path:
     return CODETTA_DIR / _codetta_safe(version) / 'work' / _codetta_safe(genome_id)
+# kaci (bench/kaci.py): per version, the library built from the pinned
+# source, and one JSON of decoding probabilities per genome, by run settings.
+KACI_DIR = GENERATED_DIR / 'kaci'
+
+
+def kaci_library(version: str) -> Path:
+    return KACI_DIR / _safe(version) / 'libkaci.so'
+
+
+def kaci_output(version: str, settings: str, genome_id: str) -> Path:
+    return KACI_DIR / _safe(version) / _safe(settings) / f'{_safe(genome_id)}.json'
+
+
 SPIRE_OUTPUT_DIR = GENERATED_DIR / 'spire'   # bench/jug_spire.py: table detection and CheckM2 on SPIRE MAGs
 ENA_JUGDIR = GENERATED_DIR / 'ena.jugdata'   # bench/jug_ena.py: CheckM2 on ENA MAG collections
 

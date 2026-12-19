@@ -59,7 +59,17 @@ numpy = "1.26.*"
 scipy = "1.13.*"
 hmmer = "3.3.2.*"
 
+# kaci (Melnykov 2026, genetic-code inference from amino-acid k-mers; source
+# and k-mer reference pinned in data/tool_sources.tsv, not packaged): a C
+# library built here into generated/kaci/ and run through ctypes by
+# bench/kaci_run.py with this Python (bench/kaci.py).
+[feature.kaci.dependencies]
+python = "3.12.*"
+c-compiler = "*"
+zlib = "*"
+
 [environments]
+kaci = { features = ["kaci"], no-default-feature = true }
 codetta = { features = ["codetta"], no-default-feature = true }
 checkm2 = { features = ["checkm2"], no-default-feature = true }
 balrog = { features = ["balrog"], no-default-feature = true }
@@ -76,6 +86,8 @@ status = "jug status --jugdir generated/bench.jugdata bench/jugfile.py"
 # Timing runs: separate jugfile and jugdir, run with a single worker only.
 time = { cmd = "jug execute --jugdir generated/timing.jugdata bench/jug_timing.py", depends-on = ["build"] }
 report = "python -m bench.report"
+# kaci (genetic-code inference) on FASTA files or genomes by ID (bench/kaci.py; needs `pixi install -e kaci`)
+kaci = "python -m bench.kaci"
 # Choose the SPIRE MAGs for the scale panels (writes data/spire_selection.tsv; downloads no MAG).
 spire-select = "python -m bench.spire select"
 # Download the selected SPIRE MAGs (~16 GB; resumable; pins checksums in data/spire_mag_checksums.tsv).
