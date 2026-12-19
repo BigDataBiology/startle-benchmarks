@@ -20,11 +20,13 @@ def tier(completeness: pl.Expr, contamination: pl.Expr) -> pl.Expr:
 
 def _meta() -> pl.DataFrame:
     """Selection and SPIRE metadata of the selected MAGs: panel, expected
-    table (from the lineage table), SPIRE's CheckM2 table and estimates, order."""
+    table (from the lineage table), SPIRE's CheckM2 table and estimates,
+    quality tier from those estimates, order."""
     sel = pl.read_csv(paths.SPIRE_SELECTION, separator='\t')
     g = spire.load_genomes().select('genome_id', 'completeness', 'contamination', 'phylum', 'order')
     return (sel.join(g, on='genome_id', how='left')
-            .with_columns(group=pl.when(pl.col('expected_table').is_not_null())
+            .with_columns(quality=tier(pl.col('completeness'), pl.col('contamination')),
+                          group=pl.when(pl.col('expected_table').is_not_null())
                           .then(pl.format('expected {}', pl.col('expected_table')))
                           .when(pl.col('panels').str.contains('checkm2_4_elsewhere')).then(pl.lit('checkm2_4_elsewhere'))
                           .otherwise(pl.lit('other'))))
@@ -72,18 +74,28 @@ def auto_report(meta: pl.DataFrame) -> None:
                   median_d4=pl.col('density_4').median())
              .sort('model', 'group'))
     _show('startle -g auto against CheckM2 (SPIRE metadata), by lineage group', agree, 'auto_agreement')
+    def counts(df, by):
+        return (df.group_by(by)
+                .agg(n=pl.len(),
+                     checkm2_4=(pl.col('checkm2_table') == 4).sum(),
+                     startle_4=(pl.col('table') == 4).sum(),
+                     disagree=(pl.col('table') != pl.col('checkm2_table')).sum())
+                .sort(by))
+
     _show('... in the scale panels (C: uniform over MAGs; D: one MAG per species)',
-          _scale_panels(auto).group_by('model', 'panel')
-          .agg(n=pl.len(),
-               checkm2_4=(pl.col('checkm2_table') == 4).sum(),
-               startle_4=(pl.col('table') == 4).sum(),
-               agree=(pl.col('table') == pl.col('checkm2_table')).sum())
-          .sort('model', 'panel'), 'auto_agreement_scale')
-    dis = (auto.filter(pl.col('table') != pl.col('checkm2_table'))
+          counts(_scale_panels(auto), ['model', 'panel']), 'auto_agreement_scale')
+    # Disagreements on low-quality MAGs matter little: what counts is the
+    # medium- and high-quality ones (MIMAG-style tiers on SPIRE's estimates).
+    _show('... by quality tier (SPIRE\'s CheckM2 estimates) and lineage group',
+          counts(auto, ['model', 'quality', 'group']), 'auto_agreement_quality')
+    good = auto.filter(pl.col('quality') != 'low')
+    _show('... medium- and high-quality MAGs of the scale panels',
+          counts(_scale_panels(good), ['model', 'panel', 'quality']), 'auto_agreement_scale_quality')
+    dis = (good.filter(pl.col('table') != pl.col('checkm2_table'))
            .group_by('model', 'group', 'order', 'checkm2_table', 'table')
-           .agg(n=pl.len(), median_gain=pl.col('gain').median())
+           .agg(n=pl.len(), high=(pl.col('quality') == 'high').sum(), median_gain=pl.col('gain').median())
            .sort('model', 'n', descending=[False, True]))
-    _show('Disagreements, by order', dis, 'auto_disagreements')
+    _show('Disagreements on medium- and high-quality MAGs, by order', dis, 'auto_disagreements')
 
 
 def checkm2_report(meta: pl.DataFrame) -> None:
@@ -180,7 +192,8 @@ def codetta_report(meta: pl.DataFrame) -> None:
               .sort('table', 'codetta_table'), 'codetta_reference')
     sel = pl.read_csv(paths.SPIRE_OUTPUT_DIR / 'codetta_selection.tsv', separator='\t')
     mags = (runs.filter(pl.col('source') == 'spire').join(sel, on='genome_id')
-            .join(meta.select('genome_id', 'completeness', 'contamination', 'phylum', 'order'), on='genome_id', how='left'))
+            .join(meta.select('genome_id', 'completeness', 'contamination', 'quality', 'phylum', 'order'), on='genome_id',
+                  how='left'))
     if not mags.height:
         return
     _show('Codetta on SPIRE MAGs: TGA call by set (W: table 4, G: table 25, ?: none, so 11)',
@@ -189,12 +202,16 @@ def codetta_report(meta: pl.DataFrame) -> None:
                median_completeness=pl.col('completeness').median(),
                median_contamination=pl.col('contamination').median())
           .sort('set', 'codetta_table'), 'codetta_sets')
-    _show('Codetta: who is right where startle and CheckM2 disagree, by order',
-          mags.filter(pl.col('set') == 'disagree')
-          .with_columns(right=pl.when(pl.col('codetta_table') == pl.col('startle')).then(pl.lit('startle'))
-                        .when(pl.col('codetta_table') == pl.col('prodigal')).then(pl.lit('checkm2'))
-                        .otherwise(pl.lit('neither')))
-          .group_by('phylum', 'order', 'right').len().sort('phylum', 'order', 'right'), 'codetta_disagree')
+    disagree = (mags.filter(pl.col('set') == 'disagree')
+                .with_columns(right=pl.when(pl.col('codetta_table') == pl.col('startle')).then(pl.lit('startle'))
+                              .when(pl.col('codetta_table') == pl.col('prodigal')).then(pl.lit('checkm2'))
+                              .otherwise(pl.lit('neither'))))
+    _show('Codetta: who is right where startle and CheckM2 disagree, by quality tier',
+          disagree.group_by('quality', 'right').len().sort('quality', 'right'), 'codetta_disagree_quality')
+    _show('... medium- and high-quality MAGs, by order',
+          disagree.filter(pl.col('quality') != 'low')
+          .group_by('phylum', 'order', 'quality', 'right').len().sort('phylum', 'order', 'quality', 'right'),
+          'codetta_disagree')
     odd = mags.filter(pl.col('other_reassigned').fill_null('') != '')
     if odd.height:
         _show('Codetta: other codons read differently from the standard code',
