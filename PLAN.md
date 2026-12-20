@@ -329,6 +329,18 @@ pyrodigal (see below).
 - `startle-longest` (Phase 2) and the `startle --fast` variants below.
 - Possibly other fast finders (orfipy, FragGeneScanRs), if available on
   bioconda.
+- `startle --fast` (fast-optimistic) → GOODORFS, *idea added 2026-12-21*:
+  GOODORFS (McNair et al. 2021, *Microorganisms* 9:129;
+  github.com/deprekate/goodorfs) keeps the coding ORFs by clustering their
+  amino-acid entropy profiles (plus stop-codon frequencies and length),
+  with no training, and was tested only on phages. Its own ORF enumeration
+  takes the most upstream start of each stop, so feeding it the
+  fast-optimistic calls instead (high 3′ recall, starts long rather than
+  short) makes startle the candidate generator and the entropy clustering
+  the filter of false positives. Compare it with GOODORFS alone and with
+  `startle --fast` alone, on the main benchmark's 3′ metrics as well as
+  downstream; the same features as a term inside startle are a separate
+  idea in startle's `docs/roadmap.md`.
 
 ### First results: CheckM2 on SPIRE MAGs (2026-12-18)
 
