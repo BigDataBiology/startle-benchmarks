@@ -219,3 +219,20 @@ def test_genetic_code_report(tmp_path, monkeypatch):
                                                       'kaci-xcodetta': 'startle'}
     other = pl.read_csv(r / 'spire_genetic_code_other.tsv', separator='\t')
     assert other['other_reassigned'].to_list() == ['AGG:R>M']
+
+
+def test_by_panel(tmp_path, monkeypatch):
+    from bench import paths, spire
+    sel = tmp_path / 'sel.tsv'
+    sel.write_text('genome_id\tpanels\n'
+                   'm1\tC\nm2\tC,near\nm3\talt_code\nm4\tD,D_HQ\nm5\tD_HQ\nm6\tC,D\n')
+    monkeypatch.setattr(paths, 'SPIRE_SELECTION', sel)
+    ids = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6']
+    assert mags.by_panel('spire', ids) == {'alt_code': ['m3'], 'near': ['m2'], 'C': ['m1', 'm6'], 'D': ['m4'],
+                                           'D_HQ': ['m5']}
+    assert mags.by_panel('shdogs', ['a', 'b']) == {'shdogs': ['a', 'b']}
+    assert list(mags.batches(['m1', 'm6'], 1, prefix='C-')) == [('C-m1..m1', ['m1']), ('C-m6..m6', ['m6'])]
+    # a panel added to the selection but not to the batch order is refused
+    monkeypatch.setattr(spire, 'PANELS', (*spire.PANELS, 'B'))
+    with pytest.raises(ValueError):
+        mags.by_panel('spire', ids)

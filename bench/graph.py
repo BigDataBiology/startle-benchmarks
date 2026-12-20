@@ -108,9 +108,12 @@ def collections() -> list[str]:
 
 @functools.cache
 def mag_batches(collection: str, size: int) -> list[tuple[str, list[str]]]:
-    """Batches of the collection's downloaded MAGs, over their sorted IDs (so
-    more downloads shift the batches: run after downloading)."""
-    return list(mags.batches(downloaded(collection), size))
+    """Batches of the collection's downloaded MAGs, by panel (`mags.by_panel`:
+    adding a panel leaves the other panels' batches in place), over each
+    panel's sorted IDs (so more downloads in a panel shift its batches: run
+    after downloading). Batch names start with the panel."""
+    return [b for panel, ids in mags.by_panel(collection, downloaded(collection)).items()
+            for b in mags.batches(ids, size, prefix=f'{panel}-')]
 
 
 @functools.cache

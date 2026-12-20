@@ -47,7 +47,37 @@ def fasta(genome_id: str, source: str) -> Path:
     return downloaded(source)[genome_id]
 
 
-def batches(ids: list[str], size: int):
-    """(name, ids) per batch of ``size``; the name spans the batch's first and last IDs."""
+def batches(ids: list[str], size: int, prefix: str = ''):
+    """(name, ids) per batch of ``size``; the name spans the batch's first and
+    last IDs, after ``prefix``."""
     for i in range(0, len(ids), size):
-        yield f'{ids[i]}..{ids[min(i + size, len(ids)) - 1]}', ids[i:i + size]
+        yield f'{prefix}{ids[i]}..{ids[min(i + size, len(ids)) - 1]}', ids[i:i + size]
+
+
+# SPIRE panels in the order they were added (bench/spire.py). Each MAG is
+# batched with the first of these panels that has it, so a panel added at the
+# end batches only its own new MAGs, and the batches of the others stay as
+# they are. Changing a panel's members changes its batches (and those of
+# later panels that share MAGs with it).
+SPIRE_PANEL_ORDER = ('alt_code', 'near', 'checkm2_4_elsewhere', 'C', 'D', 'D_HQ')
+
+
+def by_panel(collection: str, ids: list[str]) -> dict[str, list[str]]:
+    """``ids`` (in their order) grouped by the panel they are batched with:
+    for SPIRE, the first panel in SPIRE_PANEL_ORDER that has the MAG; an ENA
+    collection is one panel, named after it."""
+    if collection != 'spire':
+        return {collection: list(ids)} if ids else {}
+    from . import spire
+    if sorted(SPIRE_PANEL_ORDER) != sorted(spire.PANELS):
+        raise ValueError(f'SPIRE panels {spire.PANELS} differ from mags.SPIRE_PANEL_ORDER {SPIRE_PANEL_ORDER}: '
+                         'add a new panel at the end of SPIRE_PANEL_ORDER')
+    import polars as pl
+    sel = pl.read_csv(paths.SPIRE_SELECTION, separator='\t', columns=['genome_id', 'panels'])
+    tags = {g: set(p.split(',')) for g, p in sel.iter_rows()}
+    out = {p: [] for p in SPIRE_PANEL_ORDER}
+    for g in ids:
+        if g not in tags:
+            raise ValueError(f'{g} is downloaded but not in {paths.SPIRE_SELECTION}')
+        out[next(p for p in SPIRE_PANEL_ORDER if p in tags[g])].append(g)
+    return {p: v for p, v in out.items() if v}
