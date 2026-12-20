@@ -1,13 +1,15 @@
-"""Jug tasks of bench/jug_spire.py: startle's automatic translation-table
-choice and CheckM2 on the downloaded SPIRE MAGs.
+"""Jug tasks on the MAGs of a collection (bench/mags.py: SPIRE, ENA studies):
+CheckM2 on its own Prodigal calls (bench/jug_tools.py), and startle's
+automatic translation-table choice and CheckM2 on startle's calls
+(bench/jug_startle.py).
 
-Startle runs from kept builds (`impls.startle_build`), chosen by the version
-each task takes, so one graph can use several startle builds.
-
-Each task takes a batch of MAGs (one process start per MAG is cheap for
-startle, but CheckM2 should see many genomes at once: its DIAMOND search runs
-on all of them together). Outputs go to `paths.spire_batch_dir`, named from
-every task argument; versions are explicit arguments, as in bench/tasks.py.
+Each task takes a batch of MAGs, by collection and IDs (paths are resolved
+when it runs): one process start per MAG is cheap for startle, but CheckM2
+should see many genomes at once, since its DIAMOND search runs on all of them
+together. Working files go to `paths.mag_batch_dir`, named from every task
+argument; versions are explicit arguments, as in bench/tasks.py. Startle runs
+from kept builds (`impls.startle_build`), chosen by the version each task
+takes.
 """
 
 import os
@@ -20,7 +22,7 @@ from pathlib import Path
 import polars as pl
 from jug import TaskGenerator
 
-from . import codes, datasets, gff, impls, paths, seqio
+from . import codes, datasets, gff, impls, mags, paths, seqio
 
 AUTO_COMMENT = re.compile(r'^# startle: translation table (\d+) chosen automatically '
                           r'\(coding density: table 11 ([0-9.]+), table 4 ([0-9.]+)\)')
@@ -30,29 +32,6 @@ AUTO_COMMENT = re.compile(r'^# startle: translation table (\d+) chosen automatic
 CHECKM2_COLUMNS = ['Name', 'Completeness', 'Contamination', 'Completeness_Model_Used',
                    'Translation_Table_Used', 'Coding_Density', 'Average_Gene_Length',
                    'Total_Coding_Sequences']
-
-
-def downloaded_mags(panels=None, exclude=None) -> list[str]:
-    """The selected MAGs that are downloaded (pinned and present), sorted;
-    with ``panels``, only those in any of these panels, and with ``exclude``,
-    none in any of those."""
-    from . import spire
-    ids = sorted(g for g in spire.load_pins() if paths.spire_mag(g).exists())
-    if not ids:
-        raise SystemExit('No SPIRE MAGs downloaded: run `pixi run spire-fetch`')
-    if panels is None and exclude is None:
-        return ids
-    sel = pl.read_csv(paths.SPIRE_SELECTION, separator='\t', columns=['genome_id', 'panels'])
-    tags = {g: set(p.split(',')) for g, p in sel.iter_rows()}
-    return [g for g in ids
-            if (panels is None or tags[g] & set(panels))
-            and (exclude is None or not tags[g] & set(exclude))]
-
-
-def batches(ids: list[str], size: int):
-    """(name, ids) per batch of ``size``; the name spans the batch's first and last IDs."""
-    for i in range(0, len(ids), size):
-        yield f'{ids[i]}..{ids[min(i + size, len(ids)) - 1]}', ids[i:i + size]
 
 
 def parse_auto_comment(gff_path) -> tuple[int, float, float]:
@@ -67,11 +46,6 @@ def parse_auto_comment(gff_path) -> tuple[int, float, float]:
     raise ValueError(f'No automatic-table comment in {gff_path}')
 
 
-def _check_startle(version):
-    """The kept build of this version exists and hashes to it."""
-    impls.startle_build(version)
-
-
 def _startle(mag: Path, out: Path, table, model: str, version: str) -> None:
     argv = [str(impls.startle_build(version)), '-i', str(mag), '-o', str(out), '-g', str(table), '--model', model]
     p = subprocess.run(argv, capture_output=True, text=True)
@@ -79,17 +53,21 @@ def _startle(mag: Path, out: Path, table, model: str, version: str) -> None:
         raise RuntimeError(f'startle failed on {mag.name} (exit {p.returncode}): {p.stderr[-2000:]}')
 
 
+def _mags(collection: str, genome_ids) -> dict[str, Path]:
+    have = mags.downloaded(collection)
+    return {g: have[g] for g in genome_ids}
+
+
 @TaskGenerator
-def startle_auto(model: str, version: str, batch: str, genome_ids: list[str]) -> list[dict]:
+def startle_auto(collection: str, model: str, version: str, batch: str, genome_ids: list[str]) -> list[dict]:
     """Run `startle -g auto --model <model>` on each MAG; return its choice and
     both coding densities. The GFFs are not kept."""
-    _check_startle(version)
-    d = paths.spire_batch_dir(f'auto-{model}', version, batch)
+    d = paths.mag_batch_dir(collection, f'auto-{model}', version, batch)
     d.mkdir(parents=True, exist_ok=True)
     rows = []
-    for gid in genome_ids:
+    for gid, mag in _mags(collection, genome_ids).items():
         out = d / f'{gid}.gff'
-        _startle(paths.spire_mag(gid), out, 'auto', model, version)
+        _startle(mag, out, 'auto', model, version)
         table, d11, d4 = parse_auto_comment(out)
         rows.append({'genome_id': gid, 'model': model, 'table': table, 'density_11': d11, 'density_4': d4})
         out.unlink()
@@ -246,46 +224,34 @@ def run_checkm2_startle_auto(mags: dict[str, Path], model: str, startle_version:
     return rows
 
 
-def _spire_mags(genome_ids) -> dict[str, Path]:
-    return {g: paths.spire_mag(g) for g in genome_ids}
-
-
 @TaskGenerator
-def checkm2_prodigal(version: str, batch: str, genome_ids: list[str]) -> list[dict]:
+def checkm2_prodigal(collection: str, version: str, batch: str, genome_ids: list[str]) -> list[dict]:
     """CheckM2 as everyone runs it: its own Prodigal calls, table chosen by its rule."""
     _check_checkm2(version)
-    return run_checkm2_prodigal(_spire_mags(genome_ids), paths.spire_batch_dir('checkm2-prodigal', version, batch))
+    d = paths.mag_batch_dir(collection, 'checkm2-prodigal', version, batch)
+    return run_checkm2_prodigal(_mags(collection, genome_ids), d)
 
 
 @TaskGenerator
-def checkm2_startle(model: str, startle_version: str, version: str, batch: str, baseline: list[dict]) -> list[dict]:
+def checkm2_startle(collection: str, model: str, startle_version: str, version: str, batch: str,
+                    baseline: list[dict]) -> list[dict]:
     """CheckM2 on startle's proteins (`--genes`), each MAG called and translated
     under the table CheckM2 chose for it in `baseline` (its Prodigal run), so
     that only the gene calls differ."""
-    _check_startle(startle_version)
     _check_checkm2(version)
-    d = paths.spire_batch_dir(f'checkm2-startle-{model}', f'{version}+startle.{startle_version}', batch)
-    return run_checkm2_startle(_spire_mags(r['genome_id'] for r in baseline), model, startle_version, d, baseline)
+    d = paths.mag_batch_dir(collection, f'checkm2-startle-{model}', f'{version}+startle.{startle_version}', batch)
+    return run_checkm2_startle(_mags(collection, [r['genome_id'] for r in baseline]), model, startle_version, d,
+                               baseline)
 
 
 @TaskGenerator
-def checkm2_startle_auto(model: str, startle_version: str, version: str, batch: str,
+def checkm2_startle_auto(collection: str, model: str, startle_version: str, version: str, batch: str,
                          genome_ids: list[str]) -> list[dict]:
     """CheckM2 on startle's proteins (`--genes`) with startle choosing the
     table itself (`-g auto`): startle as a user would run it, table choice
     and gene calls together. Independent of the Prodigal run. Each row also
     has startle's choice and coding densities."""
-    _check_startle(startle_version)
     _check_checkm2(version)
-    d = paths.spire_batch_dir(f'checkm2-startle-auto-{model}', f'{version}+startle.{startle_version}', batch)
-    return run_checkm2_startle_auto(_spire_mags(genome_ids), model, startle_version, d)
-
-
-@TaskGenerator
-def write_table(rows: list[list[dict]], name: str) -> str:
-    """Concatenate batch results into generated/spire/<name>.tsv; return its path."""
-    out = paths.SPIRE_OUTPUT_DIR / f'{name}.tsv'
-    out.parent.mkdir(parents=True, exist_ok=True)
-    # All rows' keys: callers report different columns (e.g. -g auto adds densities).
-    pl.DataFrame([r for batch in rows for r in batch], infer_schema_length=None).write_csv(out, separator='\t')
-    return str(out)
+    d = paths.mag_batch_dir(collection, f'checkm2-startle-auto-{model}', f'{version}+startle.{startle_version}',
+                            batch)
+    return run_checkm2_startle_auto(_mags(collection, genome_ids), model, startle_version, d)

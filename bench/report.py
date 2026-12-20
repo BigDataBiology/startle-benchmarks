@@ -132,7 +132,7 @@ def _load(jugfile, jugdir, name):
 
 
 def main():
-    summary = _load(paths.ROOT / 'bench' / 'jugfile.py', paths.BENCH_JUGDIR, 'summary')
+    summary = _load(paths.ROOT / 'bench' / 'jug_startle.py', paths.BENCH_JUGDIR, 'summary')
     if summary is None:
         sys.exit('No complete benchmark results; run `pixi run bench` (and check `pixi run status`).')
     paths.REPORTS_DIR.mkdir(parents=True, exist_ok=True)

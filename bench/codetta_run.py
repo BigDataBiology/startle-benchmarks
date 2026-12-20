@@ -1,53 +1,27 @@
-"""Run Codetta (v2.0) on one genome, reproducibly. Standalone: run with the
-`codetta` pixi environment's Python (see bench/codetta.py), not the
-benchmark's.
+"""Run Codetta on one genome, reproducibly. Standalone: run with the `codetta`
+pixi environment's Python (see bench/codetta.py), not the benchmark's.
 
-Codetta finds HMMER at `<its script dir>/hmmer-3.3.2/bin`, and writes a
-cache into its resource directory. So each run uses a private copy of
-Codetta's scripts in its work directory, with `hmmer-3.3.2/bin` linked to
-the given HMMER, and a resource directory prepared once
-(`--prepare-resources`) under generated/. Codetta shuffles codon lines with
-an unseeded `random`; this seeds it.
+Codetta is our fork (github.com/luispedro/codetta, pinned in
+data/tool_sources.tsv), which adds `--hmmer_dir` (HMMER from the pixi
+environment, not a build bundled with Codetta), `--seed` (Codetta shuffles
+codon observations with `random`) and `--jobs` (hmmscan batches run in
+parallel, one thread each; a failed batch is an error). Codetta writes a
+cache into its resource directory, so that is prepared once
+(`--prepare-resources`) under generated/.
 
-    python codetta_run.py --codetta SRC --hmmer-bin BIN --resources DIR --seed N GENOME OUTPUT WORKDIR
+    python codetta_run.py --codetta SRC --hmmer-bin BIN --resources DIR [--seed N] [--jobs N] GENOME OUTPUT WORKDIR
     python codetta_run.py --codetta SRC --hmmer-bin BIN --resources DIR --prepare-resources PFAM_DIR
 """
 
 import argparse
 import gzip
 import os
-import random
-import runpy
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 PROFILES = 'Pfam-A_enone.hmm'
-
-
-def private_codetta(src: Path, hmmer_bin: Path, dest: Path) -> Path:
-    """A copy of Codetta's scripts in ``dest`` whose `hmmer-3.3.2/bin` is ``hmmer_bin``."""
-    dest.mkdir(parents=True, exist_ok=True)
-    for f in src.glob('*.py'):
-        shutil.copy2(f, dest / f.name)
-    (dest / 'hmmer-3.3.2').mkdir(exist_ok=True)
-    link = dest / 'hmmer-3.3.2' / 'bin'
-    if link.is_symlink() or link.exists():
-        link.unlink()
-    link.symlink_to(hmmer_bin)
-    return dest
-
-
-def run_codetta(codetta_dir: Path, args: list[str], seed: int) -> None:
-    sys.path.insert(0, str(codetta_dir))
-    random.seed(seed)
-    sys.argv = [str(codetta_dir / 'codetta.py'), *args]
-    try:
-        runpy.run_path(str(codetta_dir / 'codetta.py'), run_name='__main__')
-    except SystemExit as e:   # codetta.py ends with sys.exit(main())
-        if e.code not in (None, 0):
-            raise
 
 
 def prepare_resources(src: Path, hmmer_bin: Path, resources: Path, pfam: Path) -> None:
@@ -63,11 +37,32 @@ def prepare_resources(src: Path, hmmer_bin: Path, resources: Path, pfam: Path) -
         _link(f, resources / f.name)
     if not (resources / (PROFILES + '.h3m')).exists():
         subprocess.run([str(hmmer_bin / 'hmmpress'), str(resources / PROFILES)], check=True)
-    codetta_dir = private_codetta(src, hmmer_bin, resources.parent / 'codetta-init')
-    sys.path.insert(0, str(codetta_dir))
+    sys.dont_write_bytecode = True   # nothing written into the source (external/)
+    sys.path.insert(0, str(src))
     import codetta   # noqa: E402  (Codetta's own module)
     codetta.initialize_globals()
-    codetta.initialize_emissions_dict(str(resources), PROFILES)
+    codetta.initialize_emissions_dict(str(resources), PROFILES, None)
+
+
+def run(src: Path, hmmer_bin: Path, resources: Path, seed: int, jobs: int, genome: Path, output: Path,
+        workdir: Path) -> None:
+    if workdir.exists():
+        shutil.rmtree(workdir)
+    workdir.mkdir(parents=True)
+    # Codetta reads plain FASTA only.
+    fna = workdir / 'genome.fna'
+    opener = gzip.open if genome.name.endswith('.gz') else open
+    with opener(genome, 'rb') as fin, open(fna, 'wb') as fout:
+        shutil.copyfileobj(fin, fout)
+    tmp = output.with_name(output.name + '.tmp')
+    if tmp.exists():
+        tmp.unlink()   # Codetta appends to its inference file
+    subprocess.run([sys.executable, '-B', str(src / 'codetta.py'), str(fna),
+                    '--align_output', str(workdir / 'genome'), '--inference_output', str(tmp),
+                    '--resource_directory', str(resources), '--hmmer_dir', str(hmmer_bin),
+                    '--seed', str(seed), '--jobs', str(jobs)], check=True)
+    os.replace(tmp, output)
+    shutil.rmtree(workdir)
 
 
 def _link(target: Path, link: Path) -> None:
@@ -82,6 +77,7 @@ def main():
     p.add_argument('--hmmer-bin', type=Path, required=True)
     p.add_argument('--resources', type=Path, required=True)
     p.add_argument('--seed', type=int, default=0)
+    p.add_argument('--jobs', type=int, default=1, help='hmmscan batches at once (results do not depend on it)')
     p.add_argument('--prepare-resources', type=Path, metavar='PFAM_DIR')
     p.add_argument('genome', type=Path, nargs='?')
     p.add_argument('output', type=Path, nargs='?')
@@ -92,23 +88,7 @@ def main():
         return
     if not (a.genome and a.output and a.workdir):
         p.error('GENOME, OUTPUT and WORKDIR are required')
-    if a.workdir.exists():
-        shutil.rmtree(a.workdir)
-    a.workdir.mkdir(parents=True)
-    codetta_dir = private_codetta(a.codetta, a.hmmer_bin, a.workdir / 'codetta')
-    # Codetta reads plain FASTA only.
-    fna = a.workdir / 'genome.fna'
-    opener = gzip.open if a.genome.name.endswith('.gz') else open
-    with opener(a.genome, 'rb') as fin, open(fna, 'wb') as fout:
-        shutil.copyfileobj(fin, fout)
-    tmp = a.output.with_name(a.output.name + '.tmp')
-    if tmp.exists():
-        tmp.unlink()   # Codetta appends to its inference file
-    run_codetta(codetta_dir, [str(fna), '--align_output', str(a.workdir / 'genome'),
-                              '--inference_output', str(tmp),
-                              '--resource_directory', str(a.resources)], a.seed)
-    os.replace(tmp, a.output)
-    shutil.rmtree(a.workdir)
+    run(a.codetta, a.hmmer_bin, a.resources, a.seed, a.jobs, a.genome, a.output, a.workdir)
 
 
 if __name__ == '__main__':

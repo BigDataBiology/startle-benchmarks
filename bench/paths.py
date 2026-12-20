@@ -115,12 +115,13 @@ def quickscore_stop_list(genome_id: str, ref_version) -> Path:
 
 
 REPORTS_DIR = GENERATED_DIR / 'reports'
+# One Jug store for bench/jug_tools.py and bench/jug_startle.py (the startle
+# part depends on tasks of the tools part); the timing graph has its own.
 BENCH_JUGDIR = GENERATED_DIR / 'bench.jugdata'
 TIMING_JUGDIR = GENERATED_DIR / 'timing.jugdata'
-SPIRE_JUGDIR = GENERATED_DIR / 'spire.jugdata'
 # Copies of startle release builds, named by version (the binary's hash), so
-# that one graph can use several builds and keep results of older ones
-# (bench/jug_spire.py); kept beside the Jug stores whose results they key.
+# that the MAG part of bench/jug_startle.py can stay on one build while the
+# reference genomes move on; kept beside the Jug store whose results they key.
 STARTLE_BUILDS_DIR = GENERATED_DIR / 'startle-builds'
 
 
@@ -149,6 +150,8 @@ def codetta_output(version: str, genome_id: str) -> Path:
 
 def codetta_workdir(version: str, genome_id: str) -> Path:
     return CODETTA_DIR / _codetta_safe(version) / 'work' / _codetta_safe(genome_id)
+
+
 # kaci (bench/kaci.py): per version, the library built from the pinned
 # source, and one JSON of decoding probabilities per genome, by run settings.
 KACI_DIR = GENERATED_DIR / 'kaci'
@@ -167,22 +170,16 @@ def kaci_output(version: str, settings: str, genome_id: str) -> Path:
     return KACI_DIR / _safe(version) / _safe(settings) / f'{_safe(genome_id)}.json'
 
 
-SPIRE_OUTPUT_DIR = GENERATED_DIR / 'spire'   # bench/jug_spire.py: table detection and CheckM2 on SPIRE MAGs
-ENA_JUGDIR = GENERATED_DIR / 'ena.jugdata'   # bench/jug_ena.py: CheckM2 on ENA MAG collections
+# Result tables of the task graph (bench/graph.py), by group: a MAG
+# collection (`spire`, `shdogs`, ...) or `genetic_code` (Codetta and kaci).
+RESULTS_DIR = GENERATED_DIR / 'results'
 
 
-def ena_output_dir(collection: str) -> Path:
-    """Results of bench/jug_ena.py for one ENA MAG collection."""
-    return GENERATED_DIR / 'ena' / _safe(collection)
+def results_table(group: str, name: str) -> Path:
+    return RESULTS_DIR / _safe(group) / f'{_safe(name)}.tsv'
 
 
-def ena_batch_dir(collection: str, step: str, version: str, batch: str) -> Path:
-    """Working directory of one batch of an ENA collection's MAGs in one step
-    of bench/jug_ena.py, named from every task argument."""
-    return ena_output_dir(collection) / _safe(step) / _safe(version) / _safe(batch)
-
-
-def spire_batch_dir(step: str, version: str, batch: str) -> Path:
-    """Working directory of one batch of SPIRE MAGs in one step of
-    bench/jug_spire.py, named from every task argument."""
-    return SPIRE_OUTPUT_DIR / _safe(step) / _safe(version) / _safe(batch)
+def mag_batch_dir(collection: str, step: str, version: str, batch: str) -> Path:
+    """Working directory of one batch of a collection's MAGs in one step,
+    named from every task argument."""
+    return GENERATED_DIR / 'mags' / _safe(collection) / _safe(step) / _safe(version) / _safe(batch)

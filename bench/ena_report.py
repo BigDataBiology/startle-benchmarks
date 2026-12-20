@@ -1,4 +1,5 @@
-"""Tables from bench/jug_ena.py's results (generated/ena/<collection>/checkm2.tsv):
+"""Tables from the ENA collections' results of the benchmark graph
+(bench/graph.py; generated/results/<collection>/checkm2_{prodigal,startle}.tsv):
 CheckM2's estimates from startle's gene calls against those from its own
 Prodigal calls, on each ENA MAG collection.
 
@@ -41,11 +42,12 @@ def _summary(df: pl.DataFrame, by: list[str]) -> pl.DataFrame:
 
 
 def checkm2_report(collection: str) -> None:
-    f = paths.ena_output_dir(collection) / 'checkm2.tsv'
-    if not f.exists():
-        print(f'{f} missing: run `pixi run ena-bench`', file=sys.stderr)
+    fs = [paths.results_table(collection, n) for n in ('checkm2_prodigal', 'checkm2_startle')]
+    missing = [str(f) for f in fs if not f.exists()]
+    if missing:
+        print(f'{" and ".join(missing)} missing: run `pixi run tools` and `pixi run bench`', file=sys.stderr)
         return
-    c = pl.read_csv(f, separator='\t', infer_schema_length=None)
+    c = pl.concat([pl.read_csv(f, separator='\t', infer_schema_length=None) for f in fs], how='diagonal_relaxed')
     meta = (ena_mags.load_mags(collection)
             .select(genome_id='mag', ena_completeness=pl.col('completeness').cast(pl.Float64),
                     ena_contamination=pl.col('contamination').cast(pl.Float64), taxon='scientific_name'))

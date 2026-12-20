@@ -1,8 +1,10 @@
-"""Jug tasks. Inputs are read from external/; outputs are written to generated/."""
+"""Jug tasks on the reference genomes (bench/graph.py), and `write_table`.
+Inputs are read from external/; outputs are written to generated/."""
 
 import os
 from statistics import median
 
+import polars as pl
 from jug import TaskGenerator
 
 from . import evaluate, gff, impls, measure, paths, reference
@@ -60,11 +62,11 @@ def _run_oracle(impl_name, version, genome_id, genome_fna, table, stops):
             'gff': str(out), 'measure': m}
 
 
-# Startle runs are separate Jug tasks from the other tools' (the same code,
-# under another task name), so that they can be invalidated on their own,
-# e.g. `jug invalidate --name 'run_startle*'` (full and oracle runs) or
-# `--name 'time_startle'`. Their evaluations follow, as dependent tasks.
-# Use `run_task`, `run_oracle_task` and `time_task`, which pick the task.
+# The other tools' runs (bench/jug_tools.py) and startle's (bench/jug_startle.py)
+# are separate tasks (the same code, under another task name), so that each
+# kind can be found and invalidated on its own, e.g. `jug invalidate --name
+# 'bench.tasks.run_startle*'`. Their evaluations follow, as dependent tasks.
+# No tool other than startle takes a stop list.
 
 @TaskGenerator
 def run_impl(impl_name, version, genome_id, genome_fna, table):
@@ -77,25 +79,8 @@ def run_startle(impl_name, version, genome_id, genome_fna, table):
 
 
 @TaskGenerator
-def run_impl_oracle(impl_name, version, genome_id, genome_fna, table, stops):
-    return _run_oracle(impl_name, version, genome_id, genome_fna, table, stops)
-
-
-@TaskGenerator
 def run_startle_oracle(impl_name, version, genome_id, genome_fna, table, stops):
     return _run_oracle(impl_name, version, genome_id, genome_fna, table, stops)
-
-
-def run_task(impl_name, version, genome_id, genome_fna, table):
-    """The full-mode run task of one implementation (see above)."""
-    task = run_startle if impls.is_startle(impl_name) else run_impl
-    return task(impl_name, version, genome_id, genome_fna, table)
-
-
-def run_oracle_task(impl_name, version, genome_id, genome_fna, table, stops):
-    """The oracle-stop run task of one implementation (see above)."""
-    task = run_startle_oracle if impls.is_startle(impl_name) else run_impl_oracle
-    return task(impl_name, version, genome_id, genome_fna, table, stops)
 
 
 @TaskGenerator
@@ -155,3 +140,13 @@ def time_task(impl_name, version, genome_id, genome_fna, table):
     variants, `time_impl` for the other tools."""
     task = time_startle if impls.is_startle(impl_name) else time_impl
     return task(impl_name, version, genome_id, genome_fna, table, measure.VERSION)
+
+
+@TaskGenerator
+def write_table(rows: list[list[dict]], group: str, name: str) -> str:
+    """Concatenate batch results into `paths.results_table(group, name)`; return its path."""
+    out = paths.results_table(group, name)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # All rows' keys: callers report different columns (e.g. -g auto adds densities).
+    pl.DataFrame([r for batch in rows for r in batch], infer_schema_length=None).write_csv(out, separator='\t')
+    return str(out)

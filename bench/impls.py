@@ -215,8 +215,8 @@ IMPLS = {impl.name: impl for impl in [
 
 
 def is_startle(name: str) -> bool:
-    """A startle variant (registered as `startle-<variant>`). These run as
-    their own Jug tasks, so that they can be invalidated apart."""
+    """A startle variant (registered as `startle-<variant>`). These run in the
+    startle part of the graph (bench/graph.py), as their own Jug tasks."""
     return name.startswith('startle-')
 
 
@@ -227,7 +227,8 @@ def get(name: str) -> Impl:
         raise KeyError(f'Unknown implementation {name!r}; known: {", ".join(IMPLS)}') from None
 
 
-# Implementations run by the benchmark (jugfile.py and jug_timing.py).
+# Implementations run by the benchmark (bench/graph.py: the other tools in its
+# tools part, startle variants in its startle part; and bench/jug_timing.py).
 BENCHMARKED = ['prodigal', 'pyrodigal', 'balrog', 'deeprok', 'startle-longest', 'startle-atg', 'startle-coding',
                'startle-coding-start', 'startle-coding-start-context', 'startle-coding-start-context-mix',
                'startle-coding-start-context-mix-length', 'startle-coding-start-context-mix-length-beta',

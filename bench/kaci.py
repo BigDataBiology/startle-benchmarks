@@ -18,13 +18,13 @@ Python (Jug scripts):
 
     v = kaci.version()
     kaci.run_batch(v, [(genome_id, source), ...], kaci.MAX_QUERY_COUNT, kaci.TABLE,
-                   kaci.CODETTA_EXCLUDE)   # a Jug task; or kaci.NO_EXCLUDE
+                   kaci.CODETTA_EXCLUDE)   # a Jug task (bench/jug_tools.py); or kaci.NO_EXCLUDE
     kaci.run_genomes(v, {name: fasta_path, ...})   # no Jug; returns {name: summary}
 
 CLI (default environment), on FASTA files or genomes by ID:
 
     pixi run kaci [--threads N] [--outdir DIR] [--exclude codetta] GENOME.fna[.gz] ...
-    pixi run kaci --source reference mgen_g37 hsal_r1      # also spire, ena:<collection>
+    pixi run kaci --source reference mgen_g37 hsal_r1      # also spire, shdogs (a MAG collection)
 
 prints one summary row per genome (TSV). Files are written to DIR (default
 the current directory) as <name>.json; genomes by ID go to generated/kaci/.
@@ -43,7 +43,7 @@ from pathlib import Path
 
 from jug import TaskGenerator
 
-from . import codetta, datasets, impls, paths
+from . import datasets, impls, mags, paths
 
 # The settings of kaci's paper: at most 2 hits per k-mer, and stops read as
 # placeholder amino acids (TAA A, TAG G, TGA S) so that k-mers span them and
@@ -87,14 +87,21 @@ def _check(v: str) -> None:
         raise RuntimeError('kaci changed since the task graph was built; re-run jug')
 
 
+def exclusion_name(exclude: tuple[str, ...]) -> str:
+    """Short name of an exclusion: `none`, `codetta` or a hash of the lists."""
+    if not exclude:
+        return 'none'
+    if tuple(sorted(exclude)) == tuple(sorted(CODETTA_EXCLUDE)):
+        return 'codetta'
+    return hashlib.sha256(','.join(sorted(exclude)).encode()).hexdigest()[:8]
+
+
 def exclusion_key(exclude: tuple[str, ...]) -> str:
     """Name of an exclusion ('' for none), with the Codetta source its lists
     come from."""
     if not exclude:
         return ''
-    name = ('codetta' if tuple(sorted(exclude)) == tuple(sorted(CODETTA_EXCLUDE))
-            else hashlib.sha256(','.join(sorted(exclude)).encode()).hexdigest()[:8])
-    return f'x{name}.{datasets.tool_source("codetta").sha256[:8]}'
+    return f'x{exclusion_name(exclude)}.{datasets.tool_source("codetta").sha256[:8]}'
 
 
 def settings_key(max_query_count: int, table: str, exclude: tuple[str, ...] = NO_EXCLUDE) -> str:
@@ -231,14 +238,16 @@ def run_batch(v: str, genomes: list, max_query_count: int, table: str, exclude: 
     """kaci on a batch of genomes, ``genomes`` as (genome_id, source) pairs
     (``exclude``: families left out of the reference, as names of Codetta's
     lists; NO_EXCLUDE or CODETTA_EXCLUDE)
-    (sources as in `codetta.genome_fasta`; resolved here, so task hashes hold
-    no machine-specific paths). One row per genome: `summarize`'s summary.
+    (sources as in `mags.fasta`; resolved here, so task hashes hold no
+    machine-specific paths). One row per genome: `summarize`'s summary, and
+    `exclude` (`exclusion_name`).
     The thread count ($KACI_THREADS) does not change the results."""
     _check(v)
-    fastas = {gid: codetta.genome_fasta(gid, source) for gid, source in genomes}
+    fastas = {gid: mags.fasta(gid, source) for gid, source in genomes}
     res = run_genomes(v, fastas, max_query_count, table, exclude=tuple(exclude))
     sources = dict(genomes)
-    return [{'genome_id': gid, 'source': sources[gid], **res[gid]} for gid in fastas]
+    return [{'genome_id': gid, 'source': sources[gid], 'exclude': exclusion_name(tuple(exclude)), **res[gid]}
+            for gid in fastas]
 
 
 def parse(path) -> dict:
@@ -265,7 +274,7 @@ def main(argv=None):
     p.add_argument('--max-query-count', type=int, default=MAX_QUERY_COUNT)
     p.add_argument('--table', default=TABLE, help="query translation table (default: kaci's paper's)")
     p.add_argument('--outdir', type=Path, default=Path('.'), help='for FASTA files (default: .)')
-    p.add_argument('--source', help='genomes are IDs: reference, spire or ena:<collection>')
+    p.add_argument('--source', help='genomes are IDs: reference, or a MAG collection (spire, shdogs, ...)')
     p.add_argument('--exclude', choices=['none', 'codetta'], default='none',
                    help="families left out of the reference: none, or those Codetta leaves out by default")
     p.add_argument('genomes', nargs='+')
@@ -274,7 +283,7 @@ def main(argv=None):
     exclude = CODETTA_EXCLUDE if a.exclude == 'codetta' else NO_EXCLUDE
     settings = settings_key(a.max_query_count, a.table, exclude)
     if a.source:
-        files = {g: codetta.genome_fasta(g, a.source) for g in a.genomes}
+        files = {g: mags.fasta(g, a.source) for g in a.genomes}
         outs = {g: paths.kaci_output(v, settings, g) for g in files}
     else:
         files = {}

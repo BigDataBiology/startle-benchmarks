@@ -1,8 +1,5 @@
 from pathlib import Path
 
-import polars as pl
-import pytest
-
 from bench import codetta, paths
 
 DATA = Path(__file__).with_name('data')
@@ -51,47 +48,6 @@ def test_parse_tables(tmp_path):
     r = codetta.parse(_with_code(tmp_path, std[:codetta.TGA] + 'C' + std[codetta.TGA + 1:],
                                  'TGA       C          *         Y        12         12        '))
     assert r['codetta_table'] is None
-
-
-def test_select():
-    ids = [f'm{i:02d}' for i in range(40)]
-    rows = []
-    sel = []
-    gen = []
-    for k, g in enumerate(ids):
-        if k < 3:      # disagreements
-            pro, st, exp, panel, genus = 4, 11, None, 'checkm2_4_elsewhere', 'X'
-        elif k < 5:    # table 4 kept by startle, outside known lineages
-            pro, st, exp, panel, genus = 4, 4, None, 'checkm2_4_elsewhere', 'Y'
-        elif k < 7:    # UBA3375
-            pro, st, exp, panel, genus = 11, 11, 4, 'alt_code', 'UBA3375'
-        elif k < 17:
-            pro, st, exp, panel, genus = 11, 11, None, 'near', None if k == 7 else 'Z'
-        elif k < 27:
-            pro, st, exp, panel, genus = 4, 4, 4, 'alt_code', 'Mycoplasma'
-        elif k < 37:
-            pro, st, exp, panel, genus = 4, 4, 25, 'alt_code', 'Absconditabacter'
-        else:          # lineage expects 25, both say 11: not a control
-            pro, st, exp, panel, genus = 11, 11, 25, 'alt_code', 'Gracilibacter'
-        rows += [{'genome_id': g, 'caller': 'prodigal', 'Translation_Table_Used': pro},
-                 {'genome_id': g, 'caller': 'startle-x-auto', 'Translation_Table_Used': st}]
-        sel.append({'genome_id': g, 'panels': panel, 'expected_table': exp})
-        gen.append({'genome_id': g, 'genus': genus})
-    out = codetta.select(pl.DataFrame(rows), pl.DataFrame(sel), pl.DataFrame(gen), 'startle-x-auto', 4)
-    by = {s: sorted(d['genome_id']) for (s,), d in out.group_by('set')}
-    assert by['disagree'] == ['m00', 'm01', 'm02']
-    assert by['checkm2_4_kept'] == ['m03', 'm04']
-    assert by['uba3375'] == ['m05', 'm06']
-    assert len(by['control_11']) == len(by['control_4']) == len(by['control_25']) == 4
-    assert all(7 <= int(g[1:]) < 17 for g in by['control_11'])
-    big = codetta.select(pl.DataFrame(rows), pl.DataFrame(sel), pl.DataFrame(gen), 'startle-x-auto', 10)
-    assert 'm07' in big.filter(pl.col('set') == 'control_11')['genome_id']   # no genus: still a control
-    assert all(27 <= int(g[1:]) < 37 for g in by['control_25'])
-    assert not out['genome_id'].is_duplicated().any()
-    again = codetta.select(pl.DataFrame(rows), pl.DataFrame(sel), pl.DataFrame(gen), 'startle-x-auto', 4)
-    assert again.equals(out)
-    with pytest.raises(ValueError):
-        codetta.select(pl.DataFrame(rows), pl.DataFrame(sel), pl.DataFrame(gen), 'startle-y-auto', 4)
 
 
 def test_paths_are_codetta_safe():

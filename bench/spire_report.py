@@ -1,6 +1,9 @@
-"""Tables from bench/jug_spire.py's results (generated/spire/*.tsv): startle's
-automatic table choice against CheckM2's, and CheckM2's estimates from
-startle's gene calls against those from its own Prodigal calls.
+"""Tables from the SPIRE results of the benchmark graph (bench/graph.py;
+generated/results/spire/*.tsv and generated/results/genetic_code/*.tsv):
+startle's automatic table choice against CheckM2's, CheckM2's estimates from
+startle's gene calls against those from its own Prodigal calls, and the
+translation-table checks (Codetta; kaci, with and without the families
+Codetta leaves out) against both, by panel.
 
     pixi run spire-report    # prints; also writes generated/reports/spire_*.tsv
 """
@@ -41,15 +44,16 @@ def _show(title: str, df: pl.DataFrame, name: str) -> None:
     df.write_csv(paths.REPORTS_DIR / f'spire_{name}.tsv', separator='\t')
 
 
-def _read(name: str) -> pl.DataFrame | None:
-    """generated/spire/<name>.tsv (lineage panels) and <name>_scale.tsv (MAGs
-    only in the scale panels), whichever exist, concatenated."""
-    fs = [f for f in (paths.SPIRE_OUTPUT_DIR / f'{name}.tsv', paths.SPIRE_OUTPUT_DIR / f'{name}_scale.tsv')
-          if f.exists()]
-    if not fs:
-        print(f'{paths.SPIRE_OUTPUT_DIR / name}.tsv missing: run `pixi run spire-bench`', file=sys.stderr)
+def _read(group: str, *names: str) -> pl.DataFrame | None:
+    """generated/results/<group>/<name>.tsv for each of ``names``, those that
+    exist, concatenated."""
+    fs = [paths.results_table(group, n) for n in names]
+    have = [f for f in fs if f.exists()]
+    if not have:
+        print(f'{" and ".join(map(str, fs))} missing: run `pixi run tools` / `pixi run bench`', file=sys.stderr)
         return None
-    return pl.concat([pl.read_csv(f, separator='\t', infer_schema_length=None) for f in fs], how='diagonal_relaxed')
+    return pl.concat([pl.read_csv(f, separator='\t', infer_schema_length=None) for f in have],
+                     how='diagonal_relaxed')
 
 
 def _scale_panels(df: pl.DataFrame) -> pl.DataFrame:
@@ -59,7 +63,7 @@ def _scale_panels(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def auto_report(meta: pl.DataFrame) -> None:
-    auto = _read('startle_auto')
+    auto = _read('spire', 'startle_auto')
     if auto is None:
         return
     auto = auto.join(meta, on='genome_id', how='left')
@@ -99,7 +103,7 @@ def auto_report(meta: pl.DataFrame) -> None:
 
 
 def checkm2_report(meta: pl.DataFrame) -> None:
-    c = _read('checkm2')
+    c = _read('spire', 'checkm2_prodigal', 'checkm2_startle')
     if c is None:
         return
     base = c.filter(pl.col('caller') == 'prodigal')
@@ -175,54 +179,85 @@ def checkm2_report(meta: pl.DataFrame) -> None:
           'checkm2_largest')
 
 
-def codetta_report(meta: pl.DataFrame) -> None:
-    f = paths.SPIRE_OUTPUT_DIR / 'codetta.tsv'
-    if not f.exists():
-        print(f'{f} missing: run `pixi run spire-bench` (Codetta part)', file=sys.stderr)
+def table_calls() -> pl.DataFrame | None:
+    """The table checks in long form: one row per genome and method
+    (`codetta`, with its default exclusions; `kaci`, the full reference;
+    `kaci-xcodetta`, without the families Codetta leaves out), with the
+    implied ``call`` (11, 4, 25, or null: another TGA reading)."""
+    parts = []
+    c = _read('genetic_code', 'codetta')
+    if c is not None:
+        parts.append(c.select('genome_id', 'source', method=pl.lit('codetta'), call=pl.col('codetta_table'),
+                              tga='tga', tga_n=pl.col('tga_n_used'), other_reassigned='other_reassigned'))
+    k = _read('genetic_code', 'kaci')
+    if k is not None:
+        method = pl.when(pl.col('exclude') == 'none').then(pl.lit('kaci')).otherwise(pl.format('kaci-x{}', 'exclude'))
+        parts.append(k.select('genome_id', 'source', method=method, call=pl.col('kaci_table'), tga='tga',
+                              tga_n='tga_n', other_reassigned='other_reassigned'))
+    if not parts:
+        return None
+    return pl.concat(parts, how='vertical_relaxed').with_columns(pl.col('other_reassigned').fill_null(''))
+
+
+def genetic_code_report(meta: pl.DataFrame) -> None:
+    calls = table_calls()
+    if calls is None:
         return
-    runs = pl.read_csv(f, separator='\t', infer_schema_length=None)
-    ref = runs.filter(pl.col('source') == 'reference')
+    ref = calls.filter(pl.col('source') == 'reference')
     if ref.height:
         from . import datasets
         tables = pl.DataFrame([{'genome_id': g.genome_id, 'table': g.translation_table}
                                for g in datasets.load_manifest()])
-        ref = ref.join(tables, on='genome_id', how='left')
-        _show('Codetta on the benchmark genomes (known tables)',
-              ref.group_by('table', 'codetta_table').agg(n=pl.len(), genomes=pl.col('genome_id').str.join(','))
-              .sort('table', 'codetta_table'), 'codetta_reference')
-    sel = pl.read_csv(paths.SPIRE_OUTPUT_DIR / 'codetta_selection.tsv', separator='\t')
-    mags = (runs.filter(pl.col('source') == 'spire').join(sel, on='genome_id')
-            .join(meta.select('genome_id', 'completeness', 'contamination', 'quality', 'phylum', 'order'), on='genome_id',
-                  how='left'))
+        _show('Table checks on the benchmark genomes (known tables)',
+              ref.join(tables, on='genome_id', how='left').group_by('method', 'table', 'call')
+              .agg(n=pl.len(), genomes=pl.col('genome_id').str.join(',')).sort('method', 'table', 'call'),
+              'genetic_code_reference')
+    mags = (calls.filter(pl.col('source') == 'spire')
+            .join(meta.select('genome_id', 'panels', 'group', 'quality', 'checkm2_table', 'phylum', 'order'),
+                  on='genome_id', how='left'))
     if not mags.height:
         return
-    _show('Codetta on SPIRE MAGs: TGA call by set (W: table 4, G: table 25, ?: none, so 11)',
-          mags.group_by('set', 'prodigal', 'startle', 'codetta_table')
-          .agg(n=pl.len(), median_tga_used=pl.col('tga_n_used').median(),
-               median_completeness=pl.col('completeness').median(),
-               median_contamination=pl.col('contamination').median())
-          .sort('set', 'codetta_table'), 'codetta_sets')
-    disagree = (mags.filter(pl.col('set') == 'disagree')
-                .with_columns(right=pl.when(pl.col('codetta_table') == pl.col('startle')).then(pl.lit('startle'))
-                              .when(pl.col('codetta_table') == pl.col('prodigal')).then(pl.lit('checkm2'))
-                              .otherwise(pl.lit('neither'))))
-    _show('Codetta: who is right where startle and CheckM2 disagree, by quality tier',
-          disagree.group_by('quality', 'right').len().sort('quality', 'right'), 'codetta_disagree_quality')
-    _show('... medium- and high-quality MAGs, by order',
-          disagree.filter(pl.col('quality') != 'low')
-          .group_by('phylum', 'order', 'quality', 'right').len().sort('phylum', 'order', 'quality', 'right'),
-          'codetta_disagree')
-    odd = mags.filter(pl.col('other_reassigned').fill_null('') != '')
+    by_panel = mags.with_columns(panel=pl.col('panels').str.split(',')).explode('panel')
+    _show('Table checks on SPIRE MAGs, by panel (call: table implied by the TGA reading; null: another reading)',
+          by_panel.group_by('method', 'panel').agg(
+              n=pl.len(), call_11=(pl.col('call') == 11).sum(), call_4=(pl.col('call') == 4).sum(),
+              call_25=(pl.col('call') == 25).sum(), other=pl.col('call').is_null().sum(),
+              agree_checkm2=(pl.col('call') == pl.col('checkm2_table')).sum()).sort('method', 'panel'),
+          'genetic_code_panels')
+    _show('... against the lineage\'s expected table (lineage panels)',
+          mags.filter(pl.col('group') != 'other').group_by('method', 'group', 'call').len()
+          .sort('method', 'group', 'call'), 'genetic_code_expected')
+    wide = mags.pivot(on='method', index='genome_id', values='call')
+    methods = [m for m in ('codetta', 'kaci', 'kaci-xcodetta') if m in wide.columns]
+    for a, b in [(a, b) for i, a in enumerate(methods) for b in methods[i + 1:]]:
+        _show(f'{a} against {b} on SPIRE MAGs',
+              wide.group_by(a, b).len().sort(a, b), f'genetic_code_{a}_vs_{b}')
+    auto = _read('spire', 'startle_auto')
+    if auto is not None:
+        j = (mags.join(auto.select('genome_id', 'model', startle='table'), on='genome_id')
+             .filter(pl.col('startle') != pl.col('checkm2_table'))
+             .with_columns(right=pl.when(pl.col('call') == pl.col('startle')).then(pl.lit('startle'))
+                           .when(pl.col('call') == pl.col('checkm2_table')).then(pl.lit('checkm2'))
+                           .otherwise(pl.lit('neither'))))
+        _show('Where startle -g auto and CheckM2 (SPIRE) disagree: whom each check sides with, by quality tier',
+              j.group_by('method', 'model', 'quality', 'right').len().sort('method', 'model', 'quality', 'right'),
+              'genetic_code_disagree_quality')
+        _show('... medium- and high-quality MAGs, by order',
+              j.filter(pl.col('quality') != 'low').group_by('method', 'model', 'phylum', 'order', 'right').len()
+              .sort('method', 'model', 'phylum', 'order', 'right'), 'genetic_code_disagree')
+    odd = mags.filter(pl.col('other_reassigned') != '')
     if odd.height:
-        _show('Codetta: other codons read differently from the standard code',
-              odd.select('genome_id', 'set', 'order', 'tga', 'other_reassigned'), 'codetta_other')
+        _show('Other codons read differently from the standard code, by reading',
+              odd.group_by('method', 'other_reassigned')
+              .agg(n=pl.len(), orders=pl.col('order').unique().sort().str.join(','))
+              .sort('method', 'n', descending=[False, True]).head(60), 'genetic_code_other')
 
 
 def main() -> None:
     meta = _meta()
     auto_report(meta)
     checkm2_report(meta)
-    codetta_report(meta)
+    genetic_code_report(meta)
 
 
 if __name__ == '__main__':

@@ -413,9 +413,10 @@ point per gene caller.
 - Databases are pinned in `data/tool_sources.tsv` and downloaded by `fetch`
   into `external/tools/<tool>/` (so far CheckM2's DIAMOND database); their
   versions are passed into Jug tasks as arguments.
-- Downstream tasks get their own jugfiles and jugdirs (CheckM2 on SPIRE MAGs:
-  `bench/jug_spire.py`), as they take hours rather than seconds and the
-  databases are tens of GB.
+- Downstream tasks are part of the one task graph (`bench/graph.py`, since
+  2026-12-20): the tools' runs (CheckM2 on Prodigal calls, Codetta, kaci) in
+  its tools part, run once (on a cluster, each kind with its own workers),
+  and startle's in its startle part, which depends on them through Jug.
 - Gene-caller outputs come from the existing `run_impl` tasks, and the
   downstream runs reuse `measure.py`.
 - Order: CheckM2 first (done on SPIRE MAGs, above), then RGI, GUNC and
@@ -685,15 +686,16 @@ technology. SPIRE MAGs are also stratified by habitat.
 - **Cost:** Prodigal, pyrodigal and startle on 10,000 MAGs is a few
   CPU-days at most, fine with Jug. **Balrog is not run on the scale panels**
   (~10 min per genome); it stays in the curated panel only.
-- **Separate jugfile and jugdir**, as for the downstream tasks, so the scale
-  runs never slow down the main benchmark's `jug status`.
+- **One task graph** (`bench/graph.py`): the scale panels are batches of
+  MAG tasks, and `jug status` on ~30,000 Codetta tasks still takes seconds.
 - **Licences:** check redistribution terms for SPIRE and proGenomes before
   publishing any per-genome outputs; the accession lists can always be
   shared.
 
 ## Translation-table detection on MAGs
 
-*Started 2026-12-18* (`bench/spire.py`, `bench/jug_spire.py`).
+*Started 2026-12-18* (`bench/spire.py`; the graph was `bench/jug_spire.py`,
+now part of `bench/graph.py`).
 
 startle's `-g auto` applies CheckM's rule (table 4 only if its coding density
 is more than 0.05 higher than table 11's, and above 0.70) to its own gene

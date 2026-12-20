@@ -61,7 +61,7 @@ To move to the latest startle `main` without editing it:
 |---|---|---|---|
 | `data/` | curated: genome manifest, pinned download sources (URL + SHA-256) for genomes, tool data and MAG collections; the MAG selections | yes | — |
 | `external/` | downloaded from outside (genomes, model weights and databases, MAGs); read-only for the benchmark | no | `pixi run fetch`, `spire-fetch`, `ena-fetch` |
-| `generated/` | everything the benchmark produces (Jug stores, gene calls, reports) | no | `pixi run bench`, `spire-bench` |
+| `generated/` | everything the benchmark produces (Jug stores, gene calls, reports) | no | `pixi run tools`, `bench` |
 
 Both `external/` and `generated/` can be deleted at any time, or replaced by
 symlinks to another disk.
