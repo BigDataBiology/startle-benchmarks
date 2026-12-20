@@ -16,6 +16,26 @@ def test_settings_key():
     assert kaci.settings_key(2, other).startswith('mqc2-') and len(kaci.settings_key(2, other)) == len('mqc2-') + 8
 
 
+def test_exclusion_key():
+    try:
+        k = kaci.settings_key(2, kaci.TABLE, kaci.CODETTA_EXCLUDE)
+    except SystemExit as e:   # tool_source needs no fetch, but be safe
+        pytest.skip(str(e))
+    assert k.startswith('mqc2-paper-xcodetta.') and len(k) == len('mqc2-paper-xcodetta.') + 8
+    assert kaci.settings_key(2, kaci.TABLE, tuple(reversed(kaci.CODETTA_EXCLUDE))) == k
+    assert kaci.settings_key(2, kaci.TABLE, ('mito',)).startswith('mqc2-paper-x')
+    assert kaci.settings_key(2, kaci.TABLE, kaci.NO_EXCLUDE) == 'mqc2-paper'
+
+
+def test_codetta_lists():
+    from bench import datasets
+    try:
+        res = datasets.tool_repo('codetta') / 'resources'
+    except SystemExit as e:
+        pytest.skip(str(e))
+    assert all((res / f'{x}_pfams.txt').exists() for x in kaci.CODETTA_EXCLUDE)
+
+
 def test_tables():
     diff = [i for i in range(64) if kaci.TABLE[i] != kaci.STANDARD[i]]
     assert [kaci.STANDARD[i] for i in diff] == ['*', '*', '*']

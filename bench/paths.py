@@ -158,6 +158,11 @@ def kaci_library(version: str) -> Path:
     return KACI_DIR / _safe(version) / 'libkaci.so'
 
 
+def kaci_reference(version: str, exclusion: str) -> Path:
+    """kaci's reference without the families of an exclusion (bench/kaci.py)."""
+    return KACI_DIR / _safe(version) / f'ref-{_safe(exclusion)}.bin'
+
+
 def kaci_output(version: str, settings: str, genome_id: str) -> Path:
     return KACI_DIR / _safe(version) / _safe(settings) / f'{_safe(genome_id)}.json'
 
