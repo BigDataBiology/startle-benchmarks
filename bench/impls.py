@@ -208,6 +208,9 @@ IMPLS = {impl.name: impl for impl in [
          _startle_argv(['--model', 'coding-start-context-mix-length-beta']), _startle_version, oracle_stops=True),
     Impl('startle-coding-start-context-mix-length-beta-seed',
          _startle_argv(['--model', 'coding-start-context-mix-length-beta-seed']), _startle_version, oracle_stops=True),
+    Impl('startle-coding-start-context-mix-length-beta-seed-overlap',
+         _startle_argv(['--model', 'coding-start-context-mix-length-beta-seed-overlap']), _startle_version,
+         oracle_stops=True),
 ]}
 
 
@@ -228,7 +231,8 @@ def get(name: str) -> Impl:
 BENCHMARKED = ['prodigal', 'pyrodigal', 'balrog', 'deeprok', 'startle-longest', 'startle-atg', 'startle-coding',
                'startle-coding-start', 'startle-coding-start-context', 'startle-coding-start-context-mix',
                'startle-coding-start-context-mix-length', 'startle-coding-start-context-mix-length-beta',
-               'startle-coding-start-context-mix-length-beta-seed']
+               'startle-coding-start-context-mix-length-beta-seed',
+               'startle-coding-start-context-mix-length-beta-seed-overlap']
 
 # Pairs whose predictions should agree; reported as a sanity check.
 COMPARE = [('prodigal', 'pyrodigal')]
