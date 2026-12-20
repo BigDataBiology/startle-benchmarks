@@ -59,10 +59,10 @@ numpy = "1.26.*"
 scipy = "1.13.*"
 hmmer = "3.3.2.*"
 
-# kaci (Melnykov 2026, genetic-code inference from amino-acid k-mers; source
-# and k-mer reference pinned in data/tool_sources.tsv, not packaged): a C
-# library built here into generated/kaci/ and run through ctypes by
-# bench/kaci_run.py with this Python (bench/kaci.py).
+# kaci (Melnykov 2026, genetic-code inference from amino-acid k-mers; our
+# fork and the k-mer reference pinned in data/tool_sources.tsv, not
+# packaged): a C library built here into generated/kaci/ and run through
+# ctypes by the fork's src/kaci_run.py with this Python (bench/kaci.py).
 [feature.kaci.dependencies]
 python = "3.12.*"
 c-compiler = "*"
