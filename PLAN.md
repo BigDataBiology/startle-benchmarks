@@ -796,6 +796,14 @@ to what self-training on the whole genome gives?
   whether the chosen model's table is right.
 - **k and speed.** Accuracy against the number of bank models, with time per
   Mb from the timing graph.
+- **GC pre-filter.** Run the mode without it, with every bank model, and
+  record for each fragment the GC difference |X − Y| between the chosen
+  model (X: the GC of the genomes it was trained on) and the fragment (Y). The expectation is that
+  no model beyond some threshold is ever chosen: check it, and find the
+  threshold as a function of fragment length (short fragments have noisier
+  GC). Then rerun with the pre-filter at that threshold and report the time
+  saved against the calls changed (3′ and start agreement with the
+  unfiltered run); keep it if the changes are close to zero.
 - **Stretch goal: habitats.** An option to keep only the bank models of a few
   habitats (e.g. gut): does it beat the full bank on fragments of genomes from
   those habitats?
