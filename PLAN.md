@@ -754,6 +754,52 @@ and 25, and the 23 benchmark genomes: 278 runs, at ~3–6 min per Mb. Smoke
 tests: *M. genitalium* TGA = W; `spire_mag_02674468` (CheckM2 4, startle 11)
 TGA = G, i.e. table 25, so both are wrong there. Results: pending.
 
+## Metagenomic mode: fragment benchmark
+
+*Planned 2026-12-20; not started.* The design of the mode (self-training on
+long contigs, a bank of clustered pre-trained models for the rest, and how
+Prodigal's `-p meta` does it) is in startle's `docs/roadmap.md`,
+"Metagenomic mode".
+
+The question: as contigs get shorter, how close does the metagenomic mode come
+to what self-training on the whole genome gives?
+
+- **Fragments.** Cut each test genome into simulated contigs of fixed lengths
+  (0.5, 1, 2, 5, 10, 20, 50, 100 and 200 kb), and also to the contig-length
+  distributions of real assemblies. Compare the calls on each fragment with
+  the full-genome calls restricted to it: 3′ agreement (by stop key) and start
+  agreement given the stop agrees. Genes cut by a fragment edge are scored as
+  partials.
+- **Three conditions**, which split the gap in two:
+  1. startle self-trained on the full genome (the target);
+  2. that same model run on the fragments (oracle model): the loss from
+     fragmentation alone (edges, partial genes, short-fragment rules);
+  3. the metagenomic mode on the fragments: adds the loss from choosing a
+     model.
+  Report both gaps by fragment length, and how often the chosen model is the
+  test genome's nearest cluster.
+- **Long-contig threshold.** Sweep the length above which a contig is
+  self-trained (e.g. 20, 50, 100, 200 kb; ~100 kb is the common manual choice
+  with Prodigal), and the variant that adapts the chosen bank model to the
+  contig.
+- **Hold out by clade.** The bank is built from high-quality genomes sampled
+  over clades (one or a few per GTDB genus), not over MAGs. Test genomes, and
+  their genus (or family), are left out of the bank; otherwise the nearest
+  model is the genome itself.
+- **Absolute accuracy too.** Self-trained startle is not ground truth, so the
+  fragment calls are also scored with the usual evaluator: 3′ against the
+  reference, starts against the verified and silver sets of the benchmark
+  genomes.
+- **Baselines.** Prodigal and pyrodigal `-p meta` on the same fragments, and
+  Prodigal self-trained on the full genome as its own condition 1.
+- **Translation tables.** Include table-4 and table-25 genomes, and score
+  whether the chosen model's table is right.
+- **k and speed.** Accuracy against the number of bank models, with time per
+  Mb from the timing graph.
+- **Stretch goal: habitats.** An option to keep only the bank models of a few
+  habitats (e.g. gut): does it beat the full bank on fragments of genomes from
+  those habitats?
+
 ## Complexity to handle, and when
 
 Moved to startle's `docs/roadmap.md`. On the benchmark side, the cases that
