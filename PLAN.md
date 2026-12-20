@@ -584,8 +584,23 @@ panels have no gene-level truth. They are for:
   clusters). Diversity instead of abundance. C against D separates "how well
   does it do on typical data" from "how well does it do across the tree".
   **D-LR** is the same for long-read MAGs; expect far fewer than 10,000.
-  C and D are selected (`data/spire_selection.tsv`, see "Translation-table
-  detection on MAGs" below), not yet downloaded.
+  D takes one *random* MAG per species, so it has the quality there is:
+  27% high quality (CheckM2 ≥ 90% complete, < 5% contaminated; C 32%),
+  median 197 contigs; 56% of its species have a single MAG, and only 4,029
+  of its 10,000 have a high-quality one.
+- **D-HQ (`D_HQ`). 10,000 SPIRE MAGs, the best high-quality MAG of a
+  species** (added 2026-12-20): species drawn in D's order, but only among
+  the 43,000 of SPIRE's 107,008 that have a high-quality MAG, and of each
+  the one with the highest completeness − 5 × contamination (the usual
+  quality score), then the fewest contigs. Median 96.4% complete, 0.75%
+  contaminated, 89 contigs; 399 archaea. The 4,029 species of D with a
+  high-quality MAG are in D-HQ too (2,035 with the same MAG). D-HQ against D
+  separates the gene caller from MAG quality: cleaner per-species
+  comparisons, and CheckM2 differences with less noise from fragmentation
+  and contamination.
+  C, D and D-HQ are selected (`data/spire_selection.tsv`, see
+  "Translation-table detection on MAGs" below); C and D are downloaded,
+  D-HQ is downloading (7,860 new MAGs).
 - **E. Whole metagenomic assemblies**, unbinned contigs included: a few dozen
   Illumina assemblies from SPIRE across habitats, and a matching number of
   HiFi, ONT and polished ONT assemblies. This is the input of `-p meta` and of RGI and
@@ -691,7 +706,7 @@ used in practice, against CheckM2's calls and, independently, Codetta.
 
 `pixi run spire-select` writes `data/spire_selection.tsv` from SPIRE v01's
 metadata (pinned in `data/collection_sources.tsv`), deterministically: scale
-panels C and D (above), plus three sets for table detection:
+panels C, D and D-HQ (above), plus three sets for table detection:
 
 - `alt_code`: every MAG of the lineages `data/spire_lineages.tsv` marks:
   Mycoplasmatales (table 4), Absconditabacterales / SR1 and BD1-5 /
@@ -703,7 +718,8 @@ panels C and D (above), plus three sets for table detection:
   (Acholeplasmatales, RF39, Izemoplasmatales, the rest of Gracilibacteria,
   Paceibacteria, Saccharimonadia); 1,648.
 
-Union with C and D: 23,236 MAGs, 50.9 Gbp. SPIRE's metadata gives CheckM2's
+Union with C and D: 23,236 MAGs, 50.9 Gbp; with D-HQ too, 31,091 MAGs,
+73.3 Gbp. SPIRE's metadata gives CheckM2's
 table for every MAG (85 rows have empty metadata and are never selected).
 The truth for the alt-code lineages is by lineage only; CheckM2 calls 11 for
 all 53 MAGs of Mycoplasmatales genus UBA3375.

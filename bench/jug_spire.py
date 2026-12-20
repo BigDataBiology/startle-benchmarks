@@ -11,7 +11,7 @@ Runs on the selected MAGs that are downloaded (`pixi run spire-fetch`); MAGs
 SPIRE does not serve are skipped. Results: generated/spire/*.tsv, read by
 `python -m bench.spire_report`. The MAGs of the lineage panels (alt_code,
 near, checkm2_4_elsewhere; some are also in C or D) and those only in the
-scale panels (C, D) are batched apart, into their own tables (`*_scale.tsv`
+scale panels (C, D, D_HQ) are batched apart, into their own tables (`*_scale.tsv`
 for the latter), so that downloading more scale-panel MAGs leaves the
 lineage-panel batches, and the Codetta selection made from them, in place.
 
@@ -62,7 +62,7 @@ for model in CHECKM2_AUTO_MODELS:
         checkm2.append(spire_tasks.checkm2_startle_auto(model, STARTLE_112567C, checkm2_version, name, ids))
 checkm2_table = spire_tasks.write_table(checkm2, 'checkm2')
 
-# Scale panels (C: uniform; D: one per species), the same parts and builds,
+# Scale panels (C: uniform; D: one per species; D_HQ: best HQ MAG per species), the same parts and builds,
 # for a representative comparison. The two sets of MAGs are disjoint, so
 # their batch names (first..last ID) are too.
 scale_auto = []

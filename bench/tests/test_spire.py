@@ -16,7 +16,14 @@ def _genomes():
              ('n1', 'cn', None, None, None, None)]
     df = pl.DataFrame(rows, schema=['genome_id', 'spire_cluster', 'phylum', 'class', 'order', 'translation_table'],
                       orient='row')
-    df = df.with_columns(pl.lit(1000).alias('genome_size'), pl.lit('Bacteria').alias('domain'))
+    df = df.with_columns(pl.lit(1000).alias('genome_size'), pl.lit('Bacteria').alias('domain'),
+                         pl.lit(10).alias('n_contigs'),
+                         # Clusters c0-c4 have high-quality members (every
+                         # g0x, x even: 95% complete, 1% contaminated);
+                         # g0x, x odd, and c5-c9 do not.
+                         pl.when(pl.col('genome_id').str.contains(r'^g0[02468]$')).then(95.0).otherwise(80.0)
+                         .alias('completeness'),
+                         pl.lit(1.0).alias('contamination'))
     empty = pl.DataFrame({'genome_id': ['e1'], 'spire_cluster': ['ce']})   # an empty metadata row
     return pl.concat([df, empty], how='diagonal_relaxed')
 
@@ -36,6 +43,10 @@ def test_select():
     assert sum('C' in p for p in panels.values()) == 5
     d = sel.filter(pl.col('panels').str.contains(r'\bD\b'))
     assert d.height == 4 and d['spire_cluster'].n_unique() == 4
+    # D_HQ: only clusters with a high-quality member, and that member.
+    hq = sel.filter(pl.col('panels').str.contains(r'\bD_HQ\b'))
+    assert hq.height == 4 and hq['spire_cluster'].n_unique() == 4
+    assert set(hq['genome_id']) <= {'g00', 'g02', 'g04', 'g06', 'g08'}
     assert {i for i, p in panels.items() if 'alt_code' in p} == {'m1', 'm2'}
     assert {i for i, p in panels.items() if 'checkm2_4_elsewhere' in p} == {'x1'}
     near = {i for i, p in panels.items() if 'near' in p}
@@ -61,7 +72,7 @@ def test_draws_nest():
     g = _genomes()
     small = spire.select(g, LINEAGES, 3, 2, 1, 't')
     big = spire.select(g, LINEAGES, 10, 5, 1, 't')
-    for panel in ('C', 'D'):
+    for panel in ('C', 'D', 'D_HQ'):
         ids = lambda s: set(s.filter(pl.col('panels').str.contains(rf'\b{panel}\b'))['genome_id'])
         assert ids(small) <= ids(big)
 
@@ -130,3 +141,15 @@ def test_fasta_length():
     for bad in [b'plain', _gz('ACGT\n'), _gz(''), _gz('>a\nAC-GT\n')]:
         with pytest.raises(ValueError):
             spire.fasta_length(bad)
+
+
+def test_d_hq_takes_the_best_member():
+    g = pl.DataFrame({'genome_id': ['a', 'b', 'c', 'd'], 'spire_cluster': ['k'] * 4,
+                      'completeness': [99.0, 99.0, 95.0, 100.0], 'contamination': [1.0, 1.0, 0.0, 4.9],
+                      'n_contigs': [50, 20, 1, 1], 'genome_size': [1000] * 4, 'translation_table': [11] * 4,
+                      'domain': ['Bacteria'] * 4, 'phylum': ['P'] * 4, 'class': ['C'] * 4, 'order': ['O'] * 4})
+    sel = spire.select(g, LINEAGES, 0, 1, 0, 't')
+    # Scores: a, b 94; c 95; d 75.5. c wins; between a and b, fewer contigs.
+    assert sel.filter(pl.col('panels').str.contains('D_HQ'))['genome_id'].to_list() == ['c']
+    sel = spire.select(g.filter(pl.col('genome_id') != 'c'), LINEAGES, 0, 1, 0, 't')
+    assert sel.filter(pl.col('panels').str.contains('D_HQ'))['genome_id'].to_list() == ['b']

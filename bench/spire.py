@@ -8,7 +8,14 @@ union of these sets; a MAG can be in several:
 
 - ``C``: ``--n-random`` MAGs drawn uniformly (panel C: what users see);
 - ``D``: ``--n-species`` species clusters drawn uniformly, one random member
-  of each (panel D: across the tree);
+  of each (panel D: across the tree, at the quality there is);
+- ``D_HQ``: as many species clusters, drawn in the same order but only among
+  those with a high-quality member (CheckM2 completeness ≥ 90% and
+  contamination < 5%, as in the report's quality tiers), and the best member
+  of each: the highest completeness − 5 × contamination (the usual quality
+  score), then the fewest contigs (panel D-HQ: across the tree, on the best
+  genome of each species; the clusters of D that have a high-quality member
+  are in it too);
 - ``alt_code``: every MAG in a lineage that ``data/spire_lineages.tsv``
   marks ``alt_code`` (a code other than 11 in the literature);
 - ``checkm2_4_elsewhere``: every other MAG for which CheckM2 chose table 4
@@ -62,7 +69,10 @@ GENOME_METADATA = 'spire_v1_genome_metadata.tsv.gz'
 MAG_URL = 'https://spire.embl.de/download_file/{genome_id}'
 RANKS = ('domain', 'phylum', 'class', 'order', 'family', 'genus', 'species')
 ROLES = ('alt_code', 'near')
-PANELS = ('C', 'D', 'alt_code', 'checkm2_4_elsewhere', 'near')
+PANELS = ('C', 'D', 'D_HQ', 'alt_code', 'checkm2_4_elsewhere', 'near')
+# High quality (MIMAG's thresholds, on CheckM2's estimates alone).
+HQ_COMPLETENESS = 90
+HQ_CONTAMINATION = 5
 DEFAULT_SEED = 'spire-v1'
 N_RANDOM = 10_000
 N_SPECIES = 10_000
@@ -109,6 +119,12 @@ def select(genomes: pl.DataFrame, lineages: pl.DataFrame, n_random: int, n_speci
     chosen = clusters.sort('_ckey').head(n_species).select('spire_cluster')
     members['D'] = (g.join(chosen, on='spire_cluster').sort('_key')
                     .group_by('spire_cluster', maintain_order=True).first()['genome_id'])
+    hq = g.filter((pl.col('completeness') >= HQ_COMPLETENESS) & (pl.col('contamination') < HQ_CONTAMINATION))
+    chosen_hq = clusters.join(hq.select('spire_cluster').unique(), on='spire_cluster').sort('_ckey').head(n_species)
+    members['D_HQ'] = (hq.join(chosen_hq.select('spire_cluster'), on='spire_cluster')
+                       .with_columns((pl.col('completeness') - 5 * pl.col('contamination')).alias('_score'))
+                       .sort(['_score', 'n_contigs', '_key'], descending=[True, False, False])
+                       .group_by('spire_cluster', maintain_order=True).first()['genome_id'])
 
     expected = pl.lit(None, dtype=pl.Int64)
     in_alt = pl.lit(False)
@@ -125,7 +141,8 @@ def select(genomes: pl.DataFrame, lineages: pl.DataFrame, n_random: int, n_speci
         near.append(g.filter(m).sort('_key').head(near_per_taxon)['genome_id'])
     members['near'] = pl.concat(near) if near else pl.Series('genome_id', [], dtype=pl.String)
 
-    tags = pl.concat([pl.DataFrame({'genome_id': ids, 'panel': name}) for name, ids in members.items()])
+    tags = pl.concat([pl.DataFrame({'genome_id': ids.cast(pl.String)}).with_columns(pl.lit(name).alias('panel'))
+                      for name, ids in members.items()])
     assert tuple(members) == PANELS
     order = {name: i for i, name in enumerate(PANELS)}
     tags = (tags.unique().with_columns(pl.col('panel').replace_strict(order).alias('_o'))

@@ -53,9 +53,9 @@ def _read(name: str) -> pl.DataFrame | None:
 
 
 def _scale_panels(df: pl.DataFrame) -> pl.DataFrame:
-    """One row per row of ``df`` and scale panel (C, D) its MAG is in, as ``panel``."""
+    """One row per row of ``df`` and scale panel (C, D, D_HQ) its MAG is in, as ``panel``."""
     return (df.with_columns(panel=pl.col('panels').str.split(',')).explode('panel')
-            .filter(pl.col('panel').is_in(['C', 'D'])))
+            .filter(pl.col('panel').is_in(['C', 'D', 'D_HQ'])))
 
 
 def auto_report(meta: pl.DataFrame) -> None:
@@ -82,7 +82,7 @@ def auto_report(meta: pl.DataFrame) -> None:
                      disagree=(pl.col('table') != pl.col('checkm2_table')).sum())
                 .sort(by))
 
-    _show('... in the scale panels (C: uniform over MAGs; D: one MAG per species)',
+    _show('... in the scale panels (C: uniform over MAGs; D: one MAG per species; D_HQ: the best high-quality MAG per species)',
           counts(_scale_panels(auto), ['model', 'panel']), 'auto_agreement_scale')
     # Disagreements on low-quality MAGs matter little: what counts is the
     # medium- and high-quality ones (MIMAG-style tiers on SPIRE's estimates).
@@ -149,7 +149,7 @@ def checkm2_report(meta: pl.DataFrame) -> None:
           summary(j, ['caller', 'group']), 'checkm2_startle_vs_prodigal')
     scale = _scale_panels(j)
     if scale.height:
-        _show('... in the scale panels (C: uniform over MAGs; D: one MAG per species)',
+        _show('... in the scale panels (C: uniform over MAGs; D: one MAG per species; D_HQ: the best high-quality MAG per species)',
               summary(scale, ['caller', 'panel']), 'checkm2_startle_vs_prodigal_scale')
         _show('Quality tier in the scale panels (CheckM2 on Prodigal → on startle)',
               scale.group_by('caller', 'panel', 'tier', 'tier_alt').agg(n=pl.len())
