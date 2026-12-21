@@ -49,6 +49,7 @@ def test_write_proteins(tmp_path):
 
 def test_checkm2_report(tmp_path, monkeypatch, capsys):
     from bench import spire_report
+    monkeypatch.setattr(spire_report.paths, 'ROOT', tmp_path)
     monkeypatch.setattr(spire_report.paths, 'RESULTS_DIR', tmp_path)
     monkeypatch.setattr(spire_report.paths, 'REPORTS_DIR', tmp_path / 'reports')
     ids = ['a', 'b', 'c']
@@ -81,12 +82,13 @@ def test_checkm2_report(tmp_path, monkeypatch, capsys):
 
 
 def test_write_table_mixed_columns(tmp_path, monkeypatch):
+    monkeypatch.setattr(tasks.paths, 'ROOT', tmp_path)
     monkeypatch.setattr(tasks.paths, 'RESULTS_DIR', tmp_path)
     batch1 = [{'genome_id': f'g{i}', 'Completeness': 1.0} for i in range(150)]
     batch2 = [{'genome_id': 'x', 'Completeness': 2.0, 'density_11': 0.5}]
     out = tasks.write_table.f([batch1, batch2], 'spire', 't')
-    assert out == str(tmp_path / 'spire' / 't.tsv')
-    df = pl.read_csv(out, separator='\t')
+    assert out == 'spire/t.tsv'   # relative to the repository root
+    df = pl.read_csv(tmp_path / out, separator='\t')
     assert df.height == 151 and df['density_11'].null_count() == 150
 
 
@@ -135,6 +137,7 @@ def _collection(tmp_path, monkeypatch):
     monkeypatch.setattr(mags.paths, 'ena_mag_table', lambda c: tmp_path / f'{c}_mags.tsv')
     monkeypatch.setattr(mags.paths, 'ena_mag_checksums', lambda c: tmp_path / f'{c}_mag_checksums.tsv')
     monkeypatch.setattr(mags.paths, 'ena_mag', lambda c, f: tmp_path / 'mags' / f'{f}.fasta.gz')
+    monkeypatch.setattr(mags.paths, 'ROOT', tmp_path)
     monkeypatch.setattr(mags.paths, 'RESULTS_DIR', tmp_path / 'results')
     monkeypatch.setattr(mags.paths, 'REPORTS_DIR', tmp_path / 'reports')
     (tmp_path / 'toy_mags.tsv').write_text(
@@ -190,6 +193,7 @@ def test_ena_report(tmp_path, monkeypatch):
 
 def test_genetic_code_report(tmp_path, monkeypatch):
     from bench import spire_report
+    monkeypatch.setattr(spire_report.paths, 'ROOT', tmp_path)
     monkeypatch.setattr(spire_report.paths, 'RESULTS_DIR', tmp_path)
     monkeypatch.setattr(spire_report.paths, 'REPORTS_DIR', tmp_path / 'reports')
     ids = ['a', 'b', 'c']

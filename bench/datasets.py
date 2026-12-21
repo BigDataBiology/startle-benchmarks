@@ -20,8 +20,8 @@ both cases the checksum is that of the downloaded file, which is cached once in
 
 Downloading is deliberately *not* a Jug task: ``external/`` is a cache of
 outside data, filled by an explicit step (``pixi run fetch``), and the Jug
-graph only reads it (through ``timed_path``, so a re-download invalidates
-the downstream tasks).
+graph only reads it (hashed by content, ``graph._input``, so a re-download
+that changes a file invalidates the downstream tasks).
 
 Usage::
 

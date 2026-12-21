@@ -81,7 +81,7 @@ def prepare(v: str) -> str:
     """Build the resource directory once, before the runs (each run also
     checks it: see `ensure_resources`)."""
     _check(v)
-    return str(ensure_resources(v))
+    return paths.relative(ensure_resources(v))
 
 
 @TaskGenerator

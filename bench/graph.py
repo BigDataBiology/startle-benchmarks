@@ -20,17 +20,24 @@ from one part alone, which would delete the other's results).
 
 Jug hashes task arguments, not code: implementation versions and the
 VERSION constants of reference.py / evaluate.py are passed as arguments, so
-that changing any of them recomputes exactly the affected results. MAG tasks
-take the collection and genome IDs, resolved to paths when they run.
+that changing any of them recomputes exactly the affected results. Paths go
+to and from tasks relative to the repository root (`paths.relative`), and
+downloaded inputs are hashed by content (`_input`), so the store holds on
+any machine: run any part here or on a cluster and copy the store back
+(the timing graph, bench/jug_timing.py, is the exception: one machine).
+MAG tasks take the collection and genome IDs, resolved to paths when they
+run.
 """
 
 import functools
+import hashlib
 import sys
 from dataclasses import asdict
 
-from jug.utils import timed_path
+from jug.hash import hash_one
+from jug.utils import CustomHash
 
-from . import codetta, datasets, evaluate, impls, kaci, mag_tasks, mags, reference, tasks
+from . import codetta, datasets, evaluate, impls, kaci, mag_tasks, mags, paths, reference, tasks
 
 # Startle on MAGs runs from a kept build (impls.keep_startle_build copies the
 # current release build to generated/startle-builds/), so that rebuilding
@@ -63,11 +70,19 @@ def _sources():
     return datasets.load_sources()
 
 
+def _hash_input(rel: str) -> bytes:
+    with open(paths.resolve(rel), 'rb') as f:
+        return hash_one((rel, hashlib.file_digest(f, 'sha256').hexdigest()))
+
+
 @functools.cache
-def _timed(path):
-    """Reads of downloaded files go through `timed_path`, so that a
-    re-download invalidates the tasks that read it."""
-    return None if path is None else timed_path(str(path))
+def _input(path):
+    """A downloaded file as a task argument: its path relative to the
+    repository root (tasks resolve it with `paths.resolve`), hashed with its
+    content, so that the graph hashes the same on any machine (run it here or
+    on a cluster, and copy the store) and a download that changes the file
+    invalidates the tasks that read it."""
+    return None if path is None else CustomHash(paths.relative(path), _hash_input)
 
 
 def genome_files(genome_id: str):
@@ -75,7 +90,7 @@ def genome_files(genome_id: str):
 
 
 def genome_fna(genome_id: str):
-    return _timed(genome_files(genome_id).genome)
+    return _input(genome_files(genome_id).genome)
 
 
 @functools.cache
@@ -198,8 +213,8 @@ def tools() -> dict:
 def reference_of(genome_id: str):
     g = genomes()[genome_id]
     f = genome_files(genome_id)
-    return tasks.load_reference(genome_id, genome_fna(genome_id), _timed(f.reference), _timed(f.verified),
-                                _timed(f.silver), g.translation_table, reference.VERSION)
+    return tasks.load_reference(genome_id, genome_fna(genome_id), _input(f.reference), _input(f.verified),
+                                _input(f.silver), g.translation_table, reference.VERSION)
 
 
 @functools.cache

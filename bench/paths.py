@@ -22,6 +22,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+
+def relative(path) -> str:
+    """`path` (under ROOT) relative to ROOT: how the task graph passes paths to
+    and from tasks, so that its hashes and results hold on any machine."""
+    return str(Path(path).relative_to(ROOT))
+
+
+def resolve(path) -> Path:
+    """A path from `relative` (or an absolute one) as an absolute path."""
+    return ROOT / path
+
 DATA_DIR = ROOT / 'data'
 EXTERNAL_DIR = ROOT / 'external'
 GENERATED_DIR = ROOT / 'generated'

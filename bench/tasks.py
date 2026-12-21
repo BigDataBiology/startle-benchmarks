@@ -1,5 +1,8 @@
 """Jug tasks on the reference genomes (bench/graph.py), and `write_table`.
-Inputs are read from external/; outputs are written to generated/."""
+Inputs are read from external/; outputs are written to generated/. Paths
+come in and go out relative to the repository root (`paths.relative`), so
+that results hold on any machine; inputs may also be absolute (the timing
+graph's)."""
 
 import os
 from statistics import median
@@ -13,7 +16,10 @@ from . import evaluate, gff, impls, measure, paths, reference
 @TaskGenerator
 def load_reference(genome_id, genome_fna, reference_gff, verified_gff, silver_gff, table, code_version):
     """`code_version` (reference.VERSION) is there so that changing reference.py invalidates results."""
-    return reference.load_reference(genome_id, genome_fna, reference_gff, verified_gff, table, silver_gff)
+    def resolve(p):
+        return None if p is None else paths.resolve(p)
+    return reference.load_reference(genome_id, resolve(genome_fna), resolve(reference_gff), resolve(verified_gff),
+                                    table, resolve(silver_gff))
 
 
 def _run(impl_name, version, genome_fna, table, out, stops=None):
@@ -24,7 +30,9 @@ def _run(impl_name, version, genome_fna, table, out, stops=None):
                            f'({version} -> {current}); re-run jug')
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + '.tmp')
-    m = measure.run(impl.argv(str(genome_fna), table, str(tmp), stops=stops),
+    if stops is not None:
+        stops = str(paths.resolve(stops))
+    m = measure.run(impl.argv(str(paths.resolve(genome_fna)), table, str(tmp), stops=stops),
                     stderr_path=out.with_name(out.stem + '.stderr'))
     if m['returncode'] != 0:
         raise RuntimeError(f'{impl_name} failed (exit {m["returncode"]}): {m["stderr_tail"]}')
@@ -43,14 +51,14 @@ def write_stop_list(ref, code_version):
     tmp = out.with_name(out.name + '.tmp')
     reference.write_stop_list(ref, tmp)
     os.replace(tmp, out)
-    return str(out)
+    return paths.relative(out)
 
 
 def _run_full(impl_name, version, genome_id, genome_fna, table):
     out = paths.run_output(impl_name, version, genome_id)
     m = _run(impl_name, version, genome_fna, table, out)
     return {'impl': impl_name, 'version': version, 'genome_id': genome_id, 'mode': 'full',
-            'gff': str(out), 'measure': m}
+            'gff': paths.relative(out), 'measure': m}
 
 
 def _run_oracle(impl_name, version, genome_id, genome_fna, table, stops):
@@ -59,7 +67,7 @@ def _run_oracle(impl_name, version, genome_id, genome_fna, table, stops):
     out = paths.run_output(impl_name, version, genome_id, mode='oracle')
     m = _run(impl_name, version, genome_fna, table, out, stops=stops)
     return {'impl': impl_name, 'version': version, 'genome_id': genome_id, 'mode': 'oracle',
-            'gff': str(out), 'measure': m}
+            'gff': paths.relative(out), 'measure': m}
 
 
 # The other tools' runs (bench/jug_tools.py) and startle's (bench/jug_startle.py)
@@ -86,7 +94,7 @@ def run_startle_oracle(impl_name, version, genome_id, genome_fna, table, stops):
 @TaskGenerator
 def evaluate_run(run, ref, code_version):
     """`code_version` is evaluate.VERSION; see load_reference."""
-    cds = gff.read_cds(run['gff'])
+    cds = gff.read_cds(paths.resolve(run['gff']))
     m = evaluate.evaluate(cds, ref)
     meas = run['measure']
     return {'impl': run['impl'], 'version': run['version'], 'genome_id': run['genome_id'],
@@ -96,7 +104,7 @@ def evaluate_run(run, ref, code_version):
 
 @TaskGenerator
 def compare_runs(run_a, run_b, code_version):
-    c = evaluate.compare(gff.read_cds(run_a['gff']), gff.read_cds(run_b['gff']))
+    c = evaluate.compare(gff.read_cds(paths.resolve(run_a['gff'])), gff.read_cds(paths.resolve(run_b['gff'])))
     return {'genome_id': run_a['genome_id'], 'impl_a': run_a['impl'], 'impl_b': run_b['impl'], **c}
 
 
@@ -144,9 +152,9 @@ def time_task(impl_name, version, genome_id, genome_fna, table):
 
 @TaskGenerator
 def write_table(rows: list[list[dict]], group: str, name: str) -> str:
-    """Concatenate batch results into `paths.results_table(group, name)`; return its path."""
+    """Concatenate batch results into `paths.results_table(group, name)`; return its path (relative)."""
     out = paths.results_table(group, name)
     out.parent.mkdir(parents=True, exist_ok=True)
     # All rows' keys: callers report different columns (e.g. -g auto adds densities).
     pl.DataFrame([r for batch in rows for r in batch], infer_schema_length=None).write_csv(out, separator='\t')
-    return str(out)
+    return paths.relative(out)
