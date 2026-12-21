@@ -1,6 +1,6 @@
 # startle-benchmarks
 
-The benchmark for [startle](https://github.com/luispedro/startle), a gene
+The benchmark for [startle](https://github.com/BigDataBiology/startle), a gene
 predictor for microbial genomes. It compares startle with Prodigal, pyrodigal,
 Balrog and deeprok: start-site accuracy against experimentally verified starts, 3′
 accuracy against reference annotations, plus time and memory. A second part
@@ -12,7 +12,7 @@ describes how the code is organised.
 ## Quick start
 
 ```bash
-git clone --recurse-submodules https://github.com/luispedro/startle-benchmarks.git
+git clone --recurse-submodules https://github.com/BigDataBiology/startle-benchmarks.git
 cd startle-benchmarks
 pixi install -e balrog   # Balrog's own environment (PyTorch, MMseqs2)
 pixi install -e deeprok  # deeprok's own environment (PyTorch)

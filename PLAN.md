@@ -1,7 +1,7 @@
 # Plan
 
 *Written 2026-12-15.* This is the plan for the benchmark. The gene caller,
-[startle](https://github.com/luispedro/startle), has its own `GOALS.md`,
+[startle](https://github.com/BigDataBiology/startle), has its own `GOALS.md`,
 `docs/design-notes.md` (modelling background) and `docs/roadmap.md`
 (modelling phases).
 
