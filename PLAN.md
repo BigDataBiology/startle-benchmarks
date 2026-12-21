@@ -715,6 +715,12 @@ calls; CheckM, CheckM2 and GTDB-Tk apply it to Prodigal's, and none considers
 table 25. On the 23 benchmark genomes it is right everywhere (only
 *M. genitalium* is table 4). This part tests it on MAGs, where the rule is
 used in practice, against CheckM2's calls and, independently, Codetta.
+Since startle 587c85c the option is `-g 11,4`, and its coding density counts
+each covered base once: with `-overlap` (any overlap length), summing gene
+lengths as CheckM does picked table 4 for 6,131 of 28,290 SPIRE MAGs that
+CheckM2 calls 11, from the long overlaps called under the wrong table (the
+results below with `-g auto` are from earlier models, where overlaps were
+short).
 
 ### Selection and downloads
 

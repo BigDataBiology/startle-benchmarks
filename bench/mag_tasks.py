@@ -24,7 +24,9 @@ from jug import TaskGenerator
 
 from . import codes, datasets, gff, impls, mags, paths, seqio
 
-AUTO_COMMENT = re.compile(r'^# startle: translation table (\d+) chosen automatically '
+# startle choosing the table itself (`-g 11,4`; `-g auto` before startle 587c85c).
+CHOOSE_TABLE = '11,4'
+AUTO_COMMENT = re.compile(r'^# startle: translation table (\d+) chosen from 11,4 '
                           r'\(coding density: table 11 ([0-9.]+), table 4 ([0-9.]+)\)')
 
 # The columns of CheckM2's quality_report.tsv that are kept (those that exist:
@@ -35,7 +37,7 @@ CHECKM2_COLUMNS = ['Name', 'Completeness', 'Contamination', 'Completeness_Model_
 
 
 def parse_auto_comment(gff_path) -> tuple[int, float, float]:
-    """(table, density under 11, density under 4) from startle's `-g auto` comment."""
+    """(table, density under 11, density under 4) from startle's `-g 11,4` comment."""
     with open(gff_path) as f:
         for line in f:
             m = AUTO_COMMENT.match(line)
@@ -60,14 +62,14 @@ def _mags(collection: str, genome_ids) -> dict[str, Path]:
 
 @TaskGenerator
 def startle_auto(collection: str, model: str, version: str, batch: str, genome_ids: list[str]) -> list[dict]:
-    """Run `startle -g auto --model <model>` on each MAG; return its choice and
+    """Run `startle -g 11,4 --model <model>` on each MAG; return its choice and
     both coding densities. The GFFs are not kept."""
     d = paths.mag_batch_dir(collection, f'auto-{model}', version, batch)
     d.mkdir(parents=True, exist_ok=True)
     rows = []
     for gid, mag in _mags(collection, genome_ids).items():
         out = d / f'{gid}.gff'
-        _startle(mag, out, 'auto', model, version)
+        _startle(mag, out, CHOOSE_TABLE, model, version)
         table, d11, d4 = parse_auto_comment(out)
         rows.append({'genome_id': gid, 'model': model, 'table': table, 'density_11': d11, 'density_4': d4})
         out.unlink()
@@ -202,14 +204,14 @@ def run_checkm2_startle(mags: dict[str, Path], model: str, startle_version: str,
 
 
 def run_checkm2_startle_auto(mags: dict[str, Path], model: str, startle_version: str, d: Path) -> list[dict]:
-    """CheckM2 on startle's proteins, startle choosing the table (`-g auto`)."""
+    """CheckM2 on startle's proteins, startle choosing the table (`-g 11,4`)."""
     faa_dir = d / 'proteins'
     shutil.rmtree(faa_dir, ignore_errors=True)
     faa_dir.mkdir(parents=True)
     auto = {}
     for gid, mag in mags.items():
         gff_path = d / f'{gid}.gff'
-        _startle(mag, gff_path, 'auto', model, startle_version)
+        _startle(mag, gff_path, CHOOSE_TABLE, model, startle_version)
         table, d11, d4 = parse_auto_comment(gff_path)
         n = write_proteins(mag, gff_path, table, faa_dir / f'{gid}.faa')
         gff_path.unlink()
@@ -248,7 +250,7 @@ def checkm2_startle(collection: str, model: str, startle_version: str, version: 
 def checkm2_startle_auto(collection: str, model: str, startle_version: str, version: str, batch: str,
                          genome_ids: list[str]) -> list[dict]:
     """CheckM2 on startle's proteins (`--genes`) with startle choosing the
-    table itself (`-g auto`): startle as a user would run it, table choice
+    table itself (`-g 11,4`): startle as a user would run it, table choice
     and gene calls together. Independent of the Prodigal run. Each row also
     has startle's choice and coding densities."""
     _check_checkm2(version)

@@ -155,6 +155,6 @@ def write_table(rows: list[list[dict]], group: str, name: str) -> str:
     """Concatenate batch results into `paths.results_table(group, name)`; return its path (relative)."""
     out = paths.results_table(group, name)
     out.parent.mkdir(parents=True, exist_ok=True)
-    # All rows' keys: callers report different columns (e.g. -g auto adds densities).
+    # All rows' keys: callers report different columns (e.g. -g 11,4 adds densities).
     pl.DataFrame([r for batch in rows for r in batch], infer_schema_length=None).write_csv(out, separator='\t')
     return paths.relative(out)

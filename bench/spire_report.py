@@ -77,7 +77,7 @@ def auto_report(meta: pl.DataFrame) -> None:
                   median_d11=pl.col('density_11').median(),
                   median_d4=pl.col('density_4').median())
              .sort('model', 'group'))
-    _show('startle -g auto against CheckM2 (SPIRE metadata), by lineage group', agree, 'auto_agreement')
+    _show('startle -g 11,4 against CheckM2 (SPIRE metadata), by lineage group', agree, 'auto_agreement')
     def counts(df, by):
         return (df.group_by(by)
                 .agg(n=pl.len(),
@@ -158,7 +158,7 @@ def checkm2_report(meta: pl.DataFrame) -> None:
         _show('Quality tier in the scale panels (CheckM2 on Prodigal → on startle)',
               scale.group_by('caller', 'panel', 'tier', 'tier_alt').agg(n=pl.len())
               .sort('caller', 'panel', 'tier', 'tier_alt'), 'checkm2_tiers_scale')
-    _show('... by whether startle used the table CheckM2 chose (always, except with -g auto)',
+    _show('... by whether startle used the table CheckM2 chose (always, except with -g 11,4)',
           summary(j, ['caller', 'same_table', 'Translation_Table_Used', 'Translation_Table_Used_alt']),
           'checkm2_by_table')
     _show('... by CheckM2 model (Prodigal run\'s choice) and whether the startle run used the same model',
@@ -239,7 +239,7 @@ def genetic_code_report(meta: pl.DataFrame) -> None:
              .with_columns(right=pl.when(pl.col('call') == pl.col('startle')).then(pl.lit('startle'))
                            .when(pl.col('call') == pl.col('checkm2_table')).then(pl.lit('checkm2'))
                            .otherwise(pl.lit('neither'))))
-        _show('Where startle -g auto and CheckM2 (SPIRE) disagree: whom each check sides with, by quality tier',
+        _show('Where startle -g 11,4 and CheckM2 (SPIRE) disagree: whom each check sides with, by quality tier',
               j.group_by('method', 'model', 'quality', 'right').len().sort('method', 'model', 'quality', 'right'),
               'genetic_code_disagree_quality')
         _show('... medium- and high-quality MAGs, by order',

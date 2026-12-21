@@ -8,7 +8,7 @@
   families Codetta leaves out) on the SPIRE MAGs and the reference genomes.
 - `startle()` (bench/jug_startle.py): startle on the reference genomes
   (full and oracle-stop mode), the evaluation of every run and the summary
-  read by bench/report.py; and startle on the MAGs (`-g auto`, and CheckM2 on
+  read by bench/report.py; and startle on the MAGs (`-g 11,4`, and CheckM2 on
   startle's calls). It uses the tool tasks it depends on (the other
   callers' runs, CheckM2's Prodigal baselines) directly, so Jug orders the
   two parts.
@@ -43,9 +43,9 @@ from . import codetta, datasets, evaluate, impls, kaci, mag_tasks, mags, paths, 
 # current release build to generated/startle-builds/), so that rebuilding
 # startle while working on the reference genomes does not redo days of
 # CheckM2. Moving it to a newer build is a deliberate change here.
-MAG_STARTLE = '5c7a7a8a91a51d49'    # startle 2997b21
+MAG_STARTLE = '3b9d6487b9c87ec6'    # startle 587c85c (-g 11,4, covered bases counted once)
 MAG_MODELS = ['coding-start-context-mix-length-beta-seed-overlap']
-AUTO_BATCH = 100       # startle -g auto: ~1 s per MAG
+AUTO_BATCH = 100       # startle -g 11,4: ~1 s per MAG
 CHECKM2_BATCH = 200    # CheckM2: ~30 min per batch on 14 threads
 
 # Translation-table checks: on these collections' MAGs, and on the reference
@@ -250,10 +250,10 @@ def startle_reference() -> object:
 
 def startle_mags(collection: str) -> dict:
     """Startle (MAG_STARTLE) on a collection's MAGs, with each of MAG_MODELS:
-    its table choice (`-g auto`; results/<collection>/startle_auto.tsv), and
+    its table choice (`-g 11,4`; results/<collection>/startle_auto.tsv), and
     CheckM2 on its proteins (results/<collection>/checkm2_startle.tsv), under
     the table CheckM2 chose in its Prodigal run (so only the gene calls
-    differ) and with `-g auto` (startle as a user would run it)."""
+    differ) and with `-g 11,4` (startle as a user would run it)."""
     auto = [mag_tasks.startle_auto(collection, model, MAG_STARTLE, name, ids)
             for model in MAG_MODELS for name, ids in mag_batches(collection, AUTO_BATCH)]
     checkm2 = []

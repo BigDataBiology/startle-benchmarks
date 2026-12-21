@@ -21,7 +21,7 @@ def test_translate():
 def test_parse_auto_comment(tmp_path):
     p = tmp_path / 'a.gff'
     p.write_text('##gff-version 3\n##sequence-region c 1 99\n'
-                 '# startle: translation table 4 chosen automatically (coding density: table 11 0.0927, '
+                 '# startle: translation table 4 chosen from 11,4 (coding density: table 11 0.0927, '
                  'table 4 0.9530)\nc\tstartle\tCDS\t1\t9\t.\t+\t0\tID=c_1\n')
     assert mag_tasks.parse_auto_comment(p) == (4, 0.0927, 0.953)
     q = tmp_path / 'b.gff'

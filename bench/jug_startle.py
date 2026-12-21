@@ -1,7 +1,7 @@
 """The startle part of the benchmark (bench/graph.py, `graph.startle()`):
 startle's variants on the reference genomes, the evaluation of every run
 (the other tools' too) and the summary read by bench/report.py; and startle on
-the MAGs of each collection (`-g auto`; CheckM2 on its calls). Run it again as
+the MAGs of each collection (`-g 11,4`; CheckM2 on its calls). Run it again as
 startle develops: a rebuild changes startle's version (its binary's hash),
 which reruns the reference-genome tasks; the MAG tasks use the kept build
 named in `graph.MAG_STARTLE`.
