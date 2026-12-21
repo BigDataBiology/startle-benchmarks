@@ -43,7 +43,7 @@ from . import codetta, datasets, evaluate, impls, kaci, mag_tasks, mags, paths, 
 # current release build to generated/startle-builds/), so that rebuilding
 # startle while working on the reference genomes does not redo days of
 # CheckM2. Moving it to a newer build is a deliberate change here.
-MAG_STARTLE = '3b9d6487b9c87ec6'    # startle 587c85c (-g 11,4, covered bases counted once)
+MAG_STARTLE = '9ee974ed539fee0e'    # startle eb51adb (-g 11,4 from TGA readthrough, mixed_code flag)
 MAG_MODELS = ['coding-start-context-mix-length-beta-seed-overlap']
 AUTO_BATCH = 100       # startle -g 11,4: ~1 s per MAG
 CHECKM2_BATCH = 200    # CheckM2: ~30 min per batch on 14 threads

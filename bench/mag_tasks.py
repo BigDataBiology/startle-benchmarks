@@ -25,9 +25,13 @@ from jug import TaskGenerator
 from . import codes, datasets, gff, impls, mags, paths, seqio
 
 # startle choosing the table itself (`-g 11,4`; `-g auto` before startle 587c85c).
+# Since startle eb51adb it chooses from the TGA readthrough of its table-11
+# call (Bayes factors; table 4 called only if chosen), and flags genomes where
+# only part of the contigs read TGA through (`mixed_code`).
 CHOOSE_TABLE = '11,4'
-AUTO_COMMENT = re.compile(r'^# startle: translation table (\d+) chosen from 11,4 '
-                          r'\(coding density: table 11 ([0-9.]+), table 4 ([0-9.]+)\)')
+AUTO_COMMENT = re.compile(r'^# startle: translation table (\d+) chosen from 11,4: (.*)$')
+AUTO_STRETCHES = ['tga', 'taa_tag', 'tgg']
+AUTO_FLOAT_FIELDS = ['ln_bf_4', 'ln_bf_mixed', 'mixed_share_4', 'density_11', 'density_4']
 
 # The columns of CheckM2's quality_report.tsv that are kept (those that exist:
 # with --genes, it reports no table, coding density or contig statistics).
@@ -36,16 +40,33 @@ CHECKM2_COLUMNS = ['Name', 'Completeness', 'Contamination', 'Completeness_Model_
                    'Total_Coding_Sequences']
 
 
-def parse_auto_comment(gff_path) -> tuple[int, float, float]:
-    """(table, density under 11, density under 4) from startle's `-g 11,4` comment."""
+def parse_auto_comment(gff_path) -> dict:
+    """startle's `-g 11,4` choice from the comments after the GFF header: the
+    table; in its table-11 call, the stretches after TGA ends, after TAA/TAG
+    ends and after internal TGG codons, and how many coding continues past
+    (`tga_n`, `tga_continues`, `taa_tag_n`, ..., `tgg_continues`); the Bayes
+    factors against table 11 (`ln_bf_4`, `ln_bf_mixed`), `mixed_share_4`,
+    both coding densities (`density_4` None if table 4 was not called) and
+    whether the genome was flagged `mixed_code`."""
+    out = None
     with open(gff_path) as f:
         for line in f:
-            m = AUTO_COMMENT.match(line)
-            if m:
-                return int(m.group(1)), float(m.group(2)), float(m.group(3))
             if not line.startswith('#'):
                 break
-    raise ValueError(f'No automatic-table comment in {gff_path}')
+            if line.startswith('# startle: flag mixed_code:') and out is not None:
+                out['mixed_code'] = True
+            m = AUTO_COMMENT.match(line)
+            if m:
+                fields = dict(kv.split('=', 1) for kv in m.group(2).split())
+                out = {'table': int(m.group(1)), 'mixed_code': False}
+                for k in AUTO_STRETCHES:
+                    cont, n = fields[f'{k}_continues'].split('/')
+                    out[f'{k}_n'], out[f'{k}_continues'] = int(n), int(cont)
+                for k in AUTO_FLOAT_FIELDS:
+                    out[k] = None if fields[k] == 'NA' else float(fields[k])
+    if out is None:
+        raise ValueError(f'No automatic-table comment in {gff_path}')
+    return out
 
 
 def _startle(mag: Path, out: Path, table, model: str, version: str) -> None:
@@ -63,15 +84,14 @@ def _mags(collection: str, genome_ids) -> dict[str, Path]:
 @TaskGenerator
 def startle_auto(collection: str, model: str, version: str, batch: str, genome_ids: list[str]) -> list[dict]:
     """Run `startle -g 11,4 --model <model>` on each MAG; return its choice and
-    both coding densities. The GFFs are not kept."""
+    its evidence (`parse_auto_comment`). The GFFs are not kept."""
     d = paths.mag_batch_dir(collection, f'auto-{model}', version, batch)
     d.mkdir(parents=True, exist_ok=True)
     rows = []
     for gid, mag in _mags(collection, genome_ids).items():
         out = d / f'{gid}.gff'
         _startle(mag, out, CHOOSE_TABLE, model, version)
-        table, d11, d4 = parse_auto_comment(out)
-        rows.append({'genome_id': gid, 'model': model, 'table': table, 'density_11': d11, 'density_4': d4})
+        rows.append({'genome_id': gid, 'model': model, **parse_auto_comment(out)})
         out.unlink()
     return rows
 
@@ -212,12 +232,12 @@ def run_checkm2_startle_auto(mags: dict[str, Path], model: str, startle_version:
     for gid, mag in mags.items():
         gff_path = d / f'{gid}.gff'
         _startle(mag, gff_path, CHOOSE_TABLE, model, startle_version)
-        table, d11, d4 = parse_auto_comment(gff_path)
-        n = write_proteins(mag, gff_path, table, faa_dir / f'{gid}.faa')
+        choice = parse_auto_comment(gff_path)
+        n = write_proteins(mag, gff_path, choice['table'], faa_dir / f'{gid}.faa')
         gff_path.unlink()
         # With --genes CheckM2 reports no gene count: ours.
-        auto[gid] = {'Translation_Table_Used': table, 'density_11': d11, 'density_4': d4,
-                     'Total_Coding_Sequences': n}
+        auto[gid] = {'Translation_Table_Used': choice['table'], 'Total_Coding_Sequences': n,
+                     **{k: choice[k] for k in ('mixed_code', 'ln_bf_4', 'ln_bf_mixed', 'density_11', 'density_4')}}
     report = _checkm2([str(faa_dir)], d, genes=True)
     rows = _report_rows(report, list(mags), f'startle-{model}-auto')
     for r in rows:

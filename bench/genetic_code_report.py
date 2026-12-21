@@ -6,7 +6,8 @@ standard. The methods:
 - `kaci-xcodetta`: kaci without the families Codetta leaves out (exclude codetta);
 - `checkm2`: CheckM2's coding-density heuristic, in our CheckM2 run on its
   own Prodigal calls (results/spire/checkm2_prodigal.tsv);
-- `startle`: startle -g 11,4, its coding-density choice (startle_auto.tsv).
+- `startle`: startle -g 11,4, its choice from the TGA readthrough of its
+  table-11 call (startle_auto.tsv; the coding-density rule before startle eb51adb).
 
 A call is the table implied: 11, 4 or 25 (from the TGA reading, for Codetta
 and kaci), or `other` (another TGA reading, e.g. C). CheckM2 and startle choose

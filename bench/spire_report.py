@@ -75,7 +75,9 @@ def auto_report(meta: pl.DataFrame) -> None:
                   agree=(pl.col('table') == pl.col('checkm2_table')).sum(),
                   median_gain=pl.col('gain').median(),
                   median_d11=pl.col('density_11').median(),
-                  median_d4=pl.col('density_4').median())
+                  median_d4=pl.col('density_4').median(),
+                  # since startle eb51adb: density_4 only where table 4 was called
+                  **({'mixed_code': pl.col('mixed_code').sum()} if 'mixed_code' in auto.columns else {}))
              .sort('model', 'group'))
     _show('startle -g 11,4 against CheckM2 (SPIRE metadata), by lineage group', agree, 'auto_agreement')
     def counts(df, by):

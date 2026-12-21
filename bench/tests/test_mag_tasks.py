@@ -21,9 +21,25 @@ def test_translate():
 def test_parse_auto_comment(tmp_path):
     p = tmp_path / 'a.gff'
     p.write_text('##gff-version 3\n##sequence-region c 1 99\n'
-                 '# startle: translation table 4 chosen from 11,4 (coding density: table 11 0.0927, '
-                 'table 4 0.9530)\nc\tstartle\tCDS\t1\t9\t.\t+\t0\tID=c_1\n')
-    assert mag_tasks.parse_auto_comment(p) == (4, 0.0927, 0.953)
+                 '# startle: translation table 4 chosen from 11,4: tga_continues=80/100 taa_tag_continues=30/120 '
+                 'tgg_continues=950/1000 '
+                 'ln_bf_4=45.21 ln_bf_mixed=40.10 mixed_share_4=0.950 density_11=0.6400 density_4=0.9100\n'
+                 'c\tstartle\tCDS\t1\t9\t.\t+\t0\tID=c_1\n')
+    assert mag_tasks.parse_auto_comment(p) == {
+        'table': 4, 'mixed_code': False, 'tga_n': 100, 'tga_continues': 80, 'taa_tag_n': 120,
+        'taa_tag_continues': 30, 'tgg_n': 1000, 'tgg_continues': 950, 'ln_bf_4': 45.21, 'ln_bf_mixed': 40.1,
+        'mixed_share_4': 0.95,
+        'density_11': 0.64, 'density_4': 0.91}
+    # Table 11 (table 4 not called), flagged.
+    m = tmp_path / 'm.gff'
+    m.write_text('##gff-version 3\n'
+                 '# startle: translation table 11 chosen from 11,4: tga_continues=300/400 taa_tag_continues=200/700 '
+                 'tgg_continues=900/1000 '
+                 'ln_bf_4=10.00 ln_bf_mixed=60.00 mixed_share_4=0.200 density_11=0.9000 density_4=NA\n'
+                 '# startle: flag mixed_code: coding continues past TGA on part of the genome only\n'
+                 'c\tstartle\tCDS\t1\t9\t.\t+\t0\tID=c_1\n')
+    r = mag_tasks.parse_auto_comment(m)
+    assert (r['table'], r['mixed_code'], r['density_4'], r['tga_n']) == (11, True, None, 400)
     q = tmp_path / 'b.gff'
     q.write_text('##gff-version 3\nc\tstartle\tCDS\t1\t9\t.\t+\t0\tID=c_1\n')
     with pytest.raises(ValueError):
