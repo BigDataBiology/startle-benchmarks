@@ -100,6 +100,9 @@ spire-select = "python -m bench.spire select"
 spire-fetch = "python -m bench.spire fetch"
 # Tables from the SPIRE results (generated/results/spire/, generated/results/genetic_code/).
 spire-report = "python -m bench.spire_report"
+# Translation-table choice on the SPIRE MAGs: Codetta (gold standard), kaci with and without
+# Codetta's exclusions, CheckM2, startle -g 11,4 (generated/reports/code_*.tsv).
+code-report = "python -m bench.genetic_code_report"
 # MAG collections deposited at ENA (bench/ena_mags.py), e.g. `shdogs` (PRJEB85799):
 # `ena-list shdogs` writes data/shdogs_mags.tsv from ENA's metadata; `ena-fetch shdogs
 # [--from DIR]` downloads the MAGs (or copies them from DIR) and pins their checksums.

@@ -35,6 +35,7 @@ pixi run ena-fetch shdogs [--from DIR] [--dry-run]   # download them (2.1 GB), o
 pixi run python -m bench.ena_mags check shdogs   # re-hash downloaded MAGs against data/shdogs_mag_checksums.tsv
 pixi run ena-report      # tables of the ENA collections' results (also in generated/reports/ena_<collection>_*.tsv)
 pixi run spire-report    # tables of the SPIRE results, with Codetta and kaci (also in generated/reports/spire_*.tsv)
+pixi run code-report     # translation-table choice on the SPIRE MAGs: kaci (full and without Codetta's exclusions), CheckM2 and startle -g 11,4 against Codetta, by panel and quality (generated/reports/code_*.tsv)
 pixi run quickscore BINARY [--model M] [--args '...'] [GENOME_ID ...]   # score any startle binary outside Jug (dev loop)
 pixi run test            # test-py (pytest bench/tests) and test-rs (cargo test in startle/)
 pixi run pytest bench/tests/test_evaluate.py::test_name   # a single test
