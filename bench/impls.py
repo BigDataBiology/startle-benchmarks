@@ -211,6 +211,12 @@ IMPLS = {impl.name: impl for impl in [
     Impl('startle-coding-start-context-mix-length-beta-seed-overlap',
          _startle_argv(['--model', 'coding-start-context-mix-length-beta-seed-overlap']), _startle_version,
          oracle_stops=True),
+    Impl('startle-coding-start-context-mix-length-beta-seed-overlap-gen',
+         _startle_argv(['--model', 'coding-start-context-mix-length-beta-seed-overlap-gen']), _startle_version,
+         oracle_stops=True),
+    Impl('startle-coding-start-context-mix-length-beta-seed-overlap-gen-stopfree',
+         _startle_argv(['--model', 'coding-start-context-mix-length-beta-seed-overlap-gen-stopfree']),
+         _startle_version, oracle_stops=True),
 ]}
 
 
@@ -233,7 +239,9 @@ BENCHMARKED = ['prodigal', 'pyrodigal', 'balrog', 'deeprok', 'startle-longest', 
                'startle-coding-start', 'startle-coding-start-context', 'startle-coding-start-context-mix',
                'startle-coding-start-context-mix-length', 'startle-coding-start-context-mix-length-beta',
                'startle-coding-start-context-mix-length-beta-seed',
-               'startle-coding-start-context-mix-length-beta-seed-overlap']
+               'startle-coding-start-context-mix-length-beta-seed-overlap',
+               'startle-coding-start-context-mix-length-beta-seed-overlap-gen',
+               'startle-coding-start-context-mix-length-beta-seed-overlap-gen-stopfree']
 
 # Pairs whose predictions should agree; reported as a sanity check.
 COMPARE = [('prodigal', 'pyrodigal')]
