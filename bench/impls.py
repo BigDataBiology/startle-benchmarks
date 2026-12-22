@@ -66,7 +66,13 @@ def _pyrodigal_argv(genome, table, out, stops=None):
 
 @functools.cache
 def _pixi_env_prefix(env: str) -> str:
-    p = subprocess.run(['pixi', 'info', '--json', '--manifest-path', str(paths.ROOT / 'pixi.toml')],
+    # The pixi project we run in (pixi sets PIXI_PROJECT_MANIFEST), else this
+    # checkout's. They differ when a copy of the repository elsewhere (a
+    # cluster's, mounted) is run with this checkout's environments: pixi
+    # names detached environments by the project's path, so the copy's own
+    # are not installed here.
+    manifest = os.environ.get('PIXI_PROJECT_MANIFEST') or str(paths.ROOT / 'pixi.toml')
+    p = subprocess.run(['pixi', 'info', '--json', '--manifest-path', manifest],
                        capture_output=True, text=True, check=True)
     for e in json.loads(p.stdout)['environments_info']:
         if e['name'] == env:
