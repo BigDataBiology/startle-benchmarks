@@ -42,9 +42,7 @@ BENCHMARK_FAMILIES = frozenset({
     'Microcystaceae',         # synech_6803 (Microcystaceae_A in GTDB)
     'Bacillaceae',            # bsub_best7003
     'Caulobacteraceae',       # ccre_cb15
-    'Mycoplasmoidaceae',      # mgen_g37
-    'Mycoplasmataceae',       # mgen_g37 (older GTDB)
-    'Metamycoplasmataceae',   # Mycoplasma-sister family in GTDB
+    'Mycoplasmoidaceae',      # mgen_g37 (GTDB family of Mycoplasmoides genitalium)
     'Pseudomonadaceae',       # pflu_asm73042
     'Staphylococcaceae',      # saur_502a
     'Campylobacteraceae',     # cjej_nctc11168
@@ -59,13 +57,14 @@ BENCHMARK_FAMILIES = frozenset({
 })
 
 
-def select_hq_genera(n_bact: int = 350, n_arch: int = 100, n_alt: int = 40) -> list[dict]:
-    """Select clade-diverse HQ SPIRE MAGs (1 per GTDB genus, holding out all
+def select_hq_genera(n_bact: int = 350, n_arch: int = 100, n_t4: int = 30, n_t25: int = 30) -> list[dict]:
+    """Select clade-diverse HQ SPIRE MAGs (1 per GTDB genus for table 11 and
+    table 25, 1 per species for rarer table 4 lineages; strictly holding out all
     benchmark families)."""
     dl = set(mags.downloaded('spire'))
     gm = (pl.read_csv(paths.external_collection_dir('spire') / 'spire_v1_genome_metadata.tsv.gz',
                       separator='\t',
-                      columns=['genome_id', 'genome_size', 'n_contigs', 'translation_table',
+                      columns=['genome_id', 'spire_cluster', 'genome_size', 'n_contigs', 'translation_table',
                                'completeness', 'contamination', 'gunc_pass',
                                'domain', 'phylum', 'family', 'genus'],
                       infer_schema_length=10000)
@@ -80,37 +79,51 @@ def select_hq_genera(n_bact: int = 350, n_arch: int = 100, n_alt: int = 40) -> l
         qscore=pl.col('completeness') - 5.0 * pl.col('contamination')
     )
 
-    def best_per_genus(df: pl.DataFrame) -> pl.DataFrame:
+    def best_per(df: pl.DataFrame, col: str) -> pl.DataFrame:
         return (df.sort(['qscore', 'n_contigs', 'genome_id'], descending=[True, False, False])
-                .unique('genus', keep='first'))
+                .unique(col, keep='first'))
 
-    def pick_balanced(df: pl.DataFrame, limit: int) -> pl.DataFrame:
-        # Round-robin across phyla so rare phyla are represented before
-        # taking additional genera from common phyla.
-        df = df.sort(['phylum', 'qscore', 'genome_id'], descending=[False, True, False])
-        df = df.with_columns(rank_in_phylum=pl.col('qscore').rank('ordinal', descending=True).over('phylum'))
-        return df.sort(['rank_in_phylum', 'phylum', 'genome_id']).head(limit).drop('rank_in_phylum')
+    def pick_balanced(df: pl.DataFrame, limit: int, by: str = 'phylum') -> pl.DataFrame:
+        # Round-robin across `by` so rare clades are represented before taking
+        # additional members from common clades.
+        df = df.sort([by, 'qscore', 'genome_id'], descending=[False, True, False])
+        df = df.with_columns(rank_in=pl.col('qscore').rank('ordinal', descending=True).over(by))
+        return df.sort(['rank_in', by, 'genome_id']).head(limit).drop('rank_in')
 
-    bact = best_per_genus(j.filter(
+    bact = best_per(j.filter(
         (pl.col('domain') == 'Bacteria') & (pl.col('completeness') >= 95) & (pl.col('contamination') < 2)
         & (pl.col('n_contigs') <= 100) & (pl.col('gunc_pass') == True)  # noqa: E712
         & (pl.col('translation_table') == 11) & (pl.col('codetta') == 11)
-    ))
-    bact = pick_balanced(bact, n_bact).with_columns(train_table=pl.lit(11))
+    ), 'genus')
+    bact = pick_balanced(bact, n_bact).with_columns(train_table=pl.lit(11), cluster_group=pl.lit('t11'))
 
-    arch = best_per_genus(j.filter(
+    arch = best_per(j.filter(
         (pl.col('domain') == 'Archaea') & (pl.col('completeness') >= 90) & (pl.col('contamination') < 3)
         & (pl.col('n_contigs') <= 150) & (pl.col('codetta') == 11)
-    ))
-    arch = pick_balanced(arch, n_arch).with_columns(train_table=pl.lit(11))
+    ), 'genus')
+    arch = pick_balanced(arch, n_arch).with_columns(train_table=pl.lit(11), cluster_group=pl.lit('t11'))
 
-    alt = best_per_genus(j.filter(
+    # Separate table 4 (TGA=Trp, Mollicutes) from table 25 (TGA=Gly,
+    # Patescibacteria): both use stop set {TAA, TAG} (startle table 4) but have
+    # very different TGA frequencies and codon/hexamer usage.
+    t4_src = j.filter(
         (pl.col('completeness') >= 85) & (pl.col('contamination') < 3)
-        & (pl.col('n_contigs') <= 150) & (pl.col('codetta').is_in([4, 25])) & (pl.col('tga_n') >= 100)
-    ))
-    alt = pick_balanced(alt, n_alt).with_columns(train_table=pl.lit(4))
+        & (pl.col('n_contigs') <= 150) & (pl.col('codetta') == 4) & (pl.col('tga_n') >= 100)
+        & pl.col('spire_cluster').is_not_null() & (pl.col('spire_cluster') != '')
+    )
+    t4 = pick_balanced(best_per(t4_src, 'spire_cluster'), n_t4, by='genus').with_columns(
+        train_table=pl.lit(4), cluster_group=pl.lit('t4')
+    )
 
-    combined = pl.concat([bact, arch, alt])
+    t25_src = j.filter(
+        (pl.col('completeness') >= 85) & (pl.col('contamination') < 3)
+        & (pl.col('n_contigs') <= 150) & (pl.col('codetta') == 25) & (pl.col('tga_n') >= 100)
+    )
+    t25 = pick_balanced(best_per(t25_src, 'genus'), n_t25, by='family').with_columns(
+        train_table=pl.lit(4), cluster_group=pl.lit('t25')
+    )
+
+    combined = pl.concat([bact, arch, t4, t25])
     return combined.to_dicts()
 
 
@@ -191,15 +204,22 @@ def jsd_matrix(probs: np.ndarray) -> np.ndarray:
 
 
 def k_medoids(dist: np.ndarray, k: int) -> tuple[list[int], np.ndarray]:
-    """Deterministic PAM k-medoids (furthest-first seeding + swap refinement)."""
+    """Deterministic PAM k-medoids: greedy BUILD (each new medoid maximizes
+    total cost reduction, avoiding outlier singletons) + alternating update."""
     n = dist.shape[0]
     k = min(k, n)
-    # First medoid: minimum total distance to all points.
-    medoids = [int(np.argmin(dist.sum(axis=1)))]
+    # PAM BUILD: first medoid minimizes total distance; each subsequent medoid
+    # maximizes sum_i max(0, cur_min_d[i] - dist[i, cand]).
+    first = int(np.argmin(dist.sum(axis=1)))
+    medoids = [first]
+    cur_min = dist[:, first].copy()
     while len(medoids) < k:
-        min_d = dist[:, medoids].min(axis=1)
-        medoids.append(int(np.argmax(min_d)))
-    medoids = list(medoids)
+        gains = np.maximum(0.0, cur_min[:, None] - dist).sum(axis=0)
+        gains[medoids] = -1.0
+        nxt = int(np.argmax(gains))
+        medoids.append(nxt)
+        cur_min = np.minimum(cur_min, dist[:, nxt])
+
     for _ in range(50):
         assign = np.argmin(dist[:, medoids], axis=1)
         changed = False
@@ -231,8 +251,8 @@ def cluster_table(entries: list[tuple[str, int, Path, dict]], k: int, prefix: st
     d_hex = jsd_matrix(hex_m)
     d_ctx = sum(jsd_matrix(ctx_m[:, pos, :]) for pos in range(ctx_m.shape[1])) / ctx_m.shape[1]
     d_st = jsd_matrix(st_m)
-    # Weight coding + context + starts (hexamer JSD is ~0.05-0.4, per-slot ctx JSD ~0.01-0.08).
-    dist = d_hex + 3.0 * d_ctx + 0.5 * d_st
+    # Weight coding + context + starts (hexamer JSD p50 ~0.14, per-slot ctx JSD p50 ~0.021).
+    dist = d_hex + 5.0 * d_ctx + 0.5 * d_st
 
     medoids, assign = k_medoids(dist, k)
     clusters = []
@@ -253,11 +273,13 @@ def cluster_table(entries: list[tuple[str, int, Path, dict]], k: int, prefix: st
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog='python -m bench.bank', description=__doc__.split('\n\n')[0])
     p.add_argument('--out', required=True, help='output startle-bank path')
-    p.add_argument('--k11', type=int, default=45, help='number of table-11 clusters')
-    p.add_argument('--k4', type=int, default=5, help='number of table-4 clusters')
+    p.add_argument('--k11', type=int, default=44, help='number of table-11 clusters')
+    p.add_argument('--k4', type=int, default=3, help='number of table-4 (TGA=Trp) clusters')
+    p.add_argument('--k25', type=int, default=3, help='number of table-25 (TGA=Gly) clusters')
     p.add_argument('--n-bact', type=int, default=350)
     p.add_argument('--n-arch', type=int, default=100)
-    p.add_argument('--n-alt', type=int, default=40)
+    p.add_argument('--n-t4', type=int, default=30)
+    p.add_argument('--n-t25', type=int, default=30)
     p.add_argument('--model', default='coding-start-context-mix-length-beta-seed-overlap-gen-stopfree')
     p.add_argument('--models-dir', default=str(paths.GENERATED_DIR / 'bank_models'))
     p.add_argument('--binary', default=str(paths.STARTLE_BIN))
@@ -266,11 +288,12 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
 
     t0 = time.monotonic()
-    rows = select_hq_genera(a.n_bact, a.n_arch, a.n_alt)
-    n11 = sum(r['train_table'] == 11 for r in rows)
-    n4 = sum(r['train_table'] == 4 for r in rows)
+    rows = select_hq_genera(a.n_bact, a.n_arch, a.n_t4, a.n_t25)
+    n11 = sum(r['cluster_group'] == 't11' for r in rows)
+    n4 = sum(r['cluster_group'] == 't4' for r in rows)
+    n25 = sum(r['cluster_group'] == 't25' for r in rows)
     n_arc = sum(r['domain'] == 'Archaea' for r in rows)
-    print(f'Selected {len(rows)} HQ genera (table 11: {n11}, incl. {n_arc} Archaea; table 4/25: {n4}; 0 benchmark families)', flush=True)
+    print(f'Selected {len(rows)} HQ genomes (t11: {n11}, incl. {n_arc} Archaea; t4: {n4}; t25: {n25}; 0 benchmark families)', flush=True)
 
     models_dir = Path(a.models_dir)
     models_dir.mkdir(parents=True, exist_ok=True)
@@ -278,9 +301,12 @@ def main(argv=None) -> int:
         trained = list(ex.map(_train_one, [(r, a.binary, a.model, models_dir) for r in rows]))
     print(f'Trained/loaded {len(trained)} models in {time.monotonic() - t0:.1f}s', flush=True)
 
-    t11 = [e for e in trained if e[1] == 11]
-    t4 = [e for e in trained if e[1] == 4]
-    clusters = cluster_table(t11, a.k11, 't11') + cluster_table(t4, a.k4, 't4')
+    t11 = [e for e in trained if e[3]['cluster_group'] == 't11']
+    t4 = [e for e in trained if e[3]['cluster_group'] == 't4']
+    t25 = [e for e in trained if e[3]['cluster_group'] == 't25']
+    clusters = (cluster_table(t11, a.k11, 't11')
+                + cluster_table(t4, a.k4, 't4')
+                + cluster_table(t25, a.k25, 't25'))
 
     out_path = Path(a.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
