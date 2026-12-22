@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import gzip
 import math
 import subprocess
 import sys
@@ -81,13 +82,13 @@ def select_hq_genera(n_bact: int = 350, n_arch: int = 100, n_t4: int = 30, n_t25
 
     def best_per(df: pl.DataFrame, col: str) -> pl.DataFrame:
         return (df.sort(['qscore', 'n_contigs', 'genome_id'], descending=[True, False, False])
-                .unique(col, keep='first'))
+                .unique(col, keep='first', maintain_order=True))
 
     def pick_balanced(df: pl.DataFrame, limit: int, by: str = 'phylum') -> pl.DataFrame:
         # Round-robin across `by` so rare clades are represented before taking
         # additional members from common clades.
         df = df.sort([by, 'qscore', 'genome_id'], descending=[False, True, False])
-        df = df.with_columns(rank_in=pl.col('qscore').rank('ordinal', descending=True).over(by))
+        df = df.with_columns(rank_in=pl.int_range(pl.len()).over(by))
         return df.sort(['rank_in', by, 'genome_id']).head(limit).drop('rank_in')
 
     bact = best_per(j.filter(
@@ -95,13 +96,13 @@ def select_hq_genera(n_bact: int = 350, n_arch: int = 100, n_t4: int = 30, n_t25
         & (pl.col('n_contigs') <= 100) & (pl.col('gunc_pass') == True)  # noqa: E712
         & (pl.col('translation_table') == 11) & (pl.col('codetta') == 11)
     ), 'genus')
-    bact = pick_balanced(bact, n_bact).with_columns(train_table=pl.lit(11), cluster_group=pl.lit('t11'))
+    bact = pick_balanced(bact, n_bact).with_columns(train_table=pl.lit(11), cluster_group=pl.lit('b11'))
 
     arch = best_per(j.filter(
         (pl.col('domain') == 'Archaea') & (pl.col('completeness') >= 90) & (pl.col('contamination') < 3)
         & (pl.col('n_contigs') <= 150) & (pl.col('codetta') == 11)
     ), 'genus')
-    arch = pick_balanced(arch, n_arch).with_columns(train_table=pl.lit(11), cluster_group=pl.lit('t11'))
+    arch = pick_balanced(arch, n_arch).with_columns(train_table=pl.lit(11), cluster_group=pl.lit('a11'))
 
     # Separate table 4 (TGA=Trp, Mollicutes) from table 25 (TGA=Gly,
     # Patescibacteria): both use stop set {TAA, TAG} (startle table 4) but have
@@ -262,8 +263,8 @@ def cluster_table(entries: list[tuple[str, int, Path, dict]], k: int, prefix: st
 
     medoids, assign = k_medoids(dist, k)
     clusters = []
-    # Sort clusters by medoid GC for clean inspection.
-    order = sorted(range(len(medoids)), key=lambda c: gcs[medoids[c]])
+    # Sort clusters by medoid GC (tie-broken by genome_id) for deterministic output.
+    order = sorted(range(len(medoids)), key=lambda c: (gcs[medoids[c]], entries[medoids[c]][0]))
     for rank, c in enumerate(order):
         members = [entries[i][2] for i in range(len(entries)) if assign[i] == c]
         if not members:
@@ -279,7 +280,8 @@ def cluster_table(entries: list[tuple[str, int, Path, dict]], k: int, prefix: st
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog='python -m bench.bank', description=__doc__.split('\n\n')[0])
     p.add_argument('--out', required=True, help='output startle-bank path')
-    p.add_argument('--k11', type=int, default=44, help='number of table-11 clusters')
+    p.add_argument('--k-bact', type=int, default=34, help='number of Bacterial table-11 clusters')
+    p.add_argument('--k-arch', type=int, default=10, help='number of Archaeal table-11 clusters')
     p.add_argument('--k4', type=int, default=3, help='number of table-4 (TGA=Trp) clusters')
     p.add_argument('--k25', type=int, default=3, help='number of table-25 (TGA=Gly) clusters')
     p.add_argument('--n-bact', type=int, default=900)
@@ -295,11 +297,11 @@ def main(argv=None) -> int:
 
     t0 = time.monotonic()
     rows = select_hq_genera(a.n_bact, a.n_arch, a.n_t4, a.n_t25)
-    n11 = sum(r['cluster_group'] == 't11' for r in rows)
+    nb = sum(r['cluster_group'] == 'b11' for r in rows)
+    na = sum(r['cluster_group'] == 'a11' for r in rows)
     n4 = sum(r['cluster_group'] == 't4' for r in rows)
     n25 = sum(r['cluster_group'] == 't25' for r in rows)
-    n_arc = sum(r['domain'] == 'Archaea' for r in rows)
-    print(f'Selected {len(rows)} HQ genomes (t11: {n11}, incl. {n_arc} Archaea; t4: {n4}; t25: {n25}; 0 benchmark families)', flush=True)
+    print(f'Selected {len(rows)} HQ genomes (b11: {nb}; a11: {na}; t4: {n4}; t25: {n25}; 0 benchmark families)', flush=True)
 
     models_dir = Path(a.models_dir)
     models_dir.mkdir(parents=True, exist_ok=True)
@@ -307,21 +309,30 @@ def main(argv=None) -> int:
         trained = list(ex.map(_train_one, [(r, a.binary, a.model, models_dir) for r in rows]))
     print(f'Trained/loaded {len(trained)} models in {time.monotonic() - t0:.1f}s', flush=True)
 
-    t11 = [e for e in trained if e[3]['cluster_group'] == 't11']
+    b11 = [e for e in trained if e[3]['cluster_group'] == 'b11']
+    a11 = [e for e in trained if e[3]['cluster_group'] == 'a11']
     t4 = [e for e in trained if e[3]['cluster_group'] == 't4']
     t25 = [e for e in trained if e[3]['cluster_group'] == 't25']
-    clusters = (cluster_table(t11, a.k11, 't11')
+    clusters = (cluster_table(b11, a.k_bact, 'b11')
+                + cluster_table(a11, a.k_arch, 'a11')
                 + cluster_table(t4, a.k4, 't4')
                 + cluster_table(t25, a.k25, 't25'))
 
     out_path = Path(a.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    spec_path = out_path.with_suffix('.spec.tsv')
+    is_gz = out_path.name.endswith('.gz')
+    plain_path = out_path.with_suffix('') if is_gz else out_path
+    spec_path = plain_path.with_suffix('.spec.tsv')
     with open(spec_path, 'w') as f:
         for name, mpaths in clusters:
             for mp in mpaths:
                 f.write(f'{name}\t{mp}\n')
-    subprocess.run([a.build_bank_bin, str(out_path), str(spec_path)], check=True)
+    subprocess.run([a.build_bank_bin, str(plain_path), str(spec_path)], check=True)
+    if is_gz:
+        with open(plain_path, 'rb') as src, open(out_path, 'wb') as raw:
+            with gzip.GzipFile(filename='', mode='wb', compresslevel=9, fileobj=raw, mtime=0) as gz:
+                gz.write(src.read())
+        plain_path.unlink()
     print(f'Built {out_path} ({len(clusters)} models, {out_path.stat().st_size / 1e6:.2f} MB) in {time.monotonic() - t0:.1f}s', flush=True)
     return 0
 

@@ -338,14 +338,14 @@ def _parse_bank_choices(stderr: str, true_table: int) -> dict:
 
 
 def _run_genome(args):
-    genome, sources, binary, model, lengths, run_self, run_pyrodigal, bank_path, gc_window, adapt_prior = args
+    genome, sources, binary, model, lengths, run_self, run_pyrodigal, bank_path, use_meta, gc_window, adapt_prior = args
     files = datasets.genome_files(genome.genome_id, sources)
     ref = reference.load_reference(genome.genome_id, files.genome, files.reference, files.verified,
                                    genome.translation_table, files.silver)
     seqs = seqio.read_fasta(files.genome)
     tbl = str(genome.translation_table)
 
-    results = {}  # (method, length) -> {'ref': ..., 'c1': ..., 'ver': ..., 'sil': ..., 'bank': ...}
+    results = {}  # (method, length) -> {'ref': ..., 'c1': ..., 'ver': ..., 'sil': ..., 'bank': ..., 'sec': ..., 'bp': ...}
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         # Condition 1: full-genome self-trained startle (and save its model).
@@ -370,28 +370,56 @@ def _run_genome(args):
                 continue
             fa = td / f'frags_{L}.fna'
             write_fragments_fasta(frags, fa)
+            total_bp = sum(fr.length for fr in frags)
             ref_genes, ref_excl, ver_genes, sil_genes = project_reference(frags, ref)
             st_c1 = project_cds(frags, st_full_cds)
 
             # Condition 2: oracle full-genome startle model on fragments.
             out_oracle = td / f'st_oracle_{L}.gff'
+            t_s = time.monotonic()
             subprocess.run([binary, '-i', str(fa), '-o', str(out_oracle), '--load-model', str(st_model)],
                            check=True, capture_output=True)
+            dt_oracle = time.monotonic() - t_s
             preds = gff.read_cds(out_oracle)
             results[('startle-oracle', L)] = {
                 'ref': score_fragments(preds, ref_genes, ref_excl),
                 'c1': score_fragments(preds, st_c1),
                 'ver': score_fragments(preds, ref_genes, ref_excl, ver_genes) if ver_genes else {},
                 'sil': score_fragments(preds, ref_genes, ref_excl, sil_genes) if sil_genes else {},
+                'sec': dt_oracle, 'bp': total_bp,
             }
 
-            if bank_path is not None:
+            if use_meta:
+                out_meta = td / f'st_meta_{L}.gff'
+                cmd_m = [binary, '-i', str(fa), '-o', str(out_meta), '--meta', '-v']
+                if bank_path is not None:
+                    cmd_m += ['--load-bank', bank_path]
+                if gc_window is not None:
+                    cmd_m += ['--bank-gc-window', str(gc_window)]
+                if adapt_prior is not None:
+                    cmd_m += ['--adapt-prior', str(adapt_prior)]
+                t_s = time.monotonic()
+                p_meta = subprocess.run(cmd_m, check=True, capture_output=True, text=True)
+                dt_meta = time.monotonic() - t_s
+                mpreds = gff.read_cds(out_meta)
+                results[('startle-meta', L)] = {
+                    'ref': score_fragments(mpreds, ref_genes, ref_excl),
+                    'c1': score_fragments(mpreds, st_c1),
+                    'ver': score_fragments(mpreds, ref_genes, ref_excl, ver_genes) if ver_genes else {},
+                    'sil': score_fragments(mpreds, ref_genes, ref_excl, sil_genes) if sil_genes else {},
+                    'bank': _parse_bank_choices(p_meta.stderr, genome.translation_table),
+                    'sec': dt_meta, 'bp': total_bp,
+                }
+
+            if bank_path is not None and not use_meta:
                 # Condition 3: metagenomic model bank (no oracle).
                 out_bank = td / f'st_bank_{L}.gff'
                 cmd = [binary, '-i', str(fa), '-o', str(out_bank), '--load-bank', bank_path, '-v']
                 if gc_window is not None:
                     cmd += ['--bank-gc-window', str(gc_window)]
+                t_s = time.monotonic()
                 p_bank = subprocess.run(cmd, check=True, capture_output=True, text=True)
+                dt_bank = time.monotonic() - t_s
                 bpreds = gff.read_cds(out_bank)
                 results[('startle-bank', L)] = {
                     'ref': score_fragments(bpreds, ref_genes, ref_excl),
@@ -399,6 +427,7 @@ def _run_genome(args):
                     'ver': score_fragments(bpreds, ref_genes, ref_excl, ver_genes) if ver_genes else {},
                     'sil': score_fragments(bpreds, ref_genes, ref_excl, sil_genes) if sil_genes else {},
                     'bank': _parse_bank_choices(p_bank.stderr, genome.translation_table),
+                    'sec': dt_bank, 'bp': total_bp,
                 }
                 if adapt_prior is not None:
                     out_ad = td / f'st_bank_ad_{L}.gff'
@@ -406,13 +435,16 @@ def _run_genome(args):
                               '--adapt-prior', str(adapt_prior)]
                     if gc_window is not None:
                         cmd_ad += ['--bank-gc-window', str(gc_window)]
+                    t_s = time.monotonic()
                     subprocess.run(cmd_ad, check=True, capture_output=True, text=True)
+                    dt_ad = time.monotonic() - t_s
                     apreds = gff.read_cds(out_ad)
                     results[('startle-adapt', L)] = {
                         'ref': score_fragments(apreds, ref_genes, ref_excl),
                         'c1': score_fragments(apreds, st_c1),
                         'ver': score_fragments(apreds, ref_genes, ref_excl, ver_genes) if ver_genes else {},
                         'sil': score_fragments(apreds, ref_genes, ref_excl, sil_genes) if sil_genes else {},
+                        'sec': dt_ad, 'bp': total_bp,
                     }
 
             if run_self and L >= 10000:
@@ -439,14 +471,17 @@ def _run_genome(args):
             if run_pyrodigal:
                 pr_c1 = project_cds(frags, pr_full_cds)
                 out_pr = td / f'pr_meta_{L}.gff'
+                t_s = time.monotonic()
                 subprocess.run(['pyrodigal', '-i', str(fa), '-o', str(out_pr), '-f', 'gff', '-p', 'meta', '-j', '1'],
                                check=True, capture_output=True)
+                dt_pr = time.monotonic() - t_s
                 ppreds = gff.read_cds(out_pr)
                 results[('pyrodigal-meta', L)] = {
                     'ref': score_fragments(ppreds, ref_genes, ref_excl),
                     'c1': score_fragments(ppreds, pr_c1),
                     'ver': score_fragments(ppreds, ref_genes, ref_excl, ver_genes) if ver_genes else {},
                     'sil': score_fragments(ppreds, ref_genes, ref_excl, sil_genes) if sil_genes else {},
+                    'sec': dt_pr, 'bp': total_bp,
                 }
     return genome.genome_id, results
 
@@ -461,9 +496,10 @@ def main(argv=None) -> int:
     p.add_argument('--model', default='coding-start-context-mix-length-beta-seed-overlap-gen-stopfree')
     p.add_argument('--lengths', default=','.join(map(str, DEFAULT_LENGTHS)),
                    help='comma-separated fragment lengths in bp')
+    p.add_argument('--meta', action='store_true', help='evaluate built-in `startle --meta` mode')
     p.add_argument('--bank', default=None, help='path to startle-bank v1 file for Condition 3')
-    p.add_argument('--gc-window', type=float, default=None, help='GC pre-filter window for --bank')
-    p.add_argument('--adapt-prior', type=float, default=None, help='MAP adaptation prior genes for --bank')
+    p.add_argument('--gc-window', type=float, default=None, help='GC pre-filter window for --meta / --bank')
+    p.add_argument('--adapt-prior', type=float, default=None, help='MAP adaptation prior genes for --meta / --bank')
     p.add_argument('--self-train', action='store_true', help='also run single-contig self-training (>= 10 kb)')
     p.add_argument('--no-pyrodigal', action='store_true', help='skip pyrodigal -p meta baseline')
     p.add_argument('--workers', type=int, default=8)
@@ -483,16 +519,21 @@ def main(argv=None) -> int:
 
     t0 = time.monotonic()
     pooled: dict[tuple[str, int], dict[str, dict[str, int]]] = {}
+    timing: dict[tuple[str, int], list[float]] = {}  # [sec, bp]
     bank_diag: dict[int, dict] = {}
     with concurrent.futures.ProcessPoolExecutor(max_workers=a.workers) as ex:
         jobs = [(g, sources, a.binary, a.model, lengths, a.self_train, not a.no_pyrodigal,
-                 a.bank, a.gc_window, a.adapt_prior) for g in genomes]
+                 a.bank, a.meta, a.gc_window, a.adapt_prior) for g in genomes]
         for _gid, res in ex.map(_run_genome, jobs):
             for key, dicts in res.items():
                 slot = pooled.setdefault(key, {'ref': {}, 'c1': {}, 'ver': {}, 'sil': {}})
                 for k in ('ref', 'c1', 'ver', 'sil'):
                     if k in dicts:
                         _add_counts(slot[k], dicts[k])
+                if 'sec' in dicts:
+                    tm = timing.setdefault(key, [0.0, 0.0])
+                    tm[0] += dicts['sec']
+                    tm[1] += dicts['bp']
                 if 'bank' in dicts:
                     bd = bank_diag.setdefault(key[1], {'n_frags': 0, 'tbl_ok': 0, 'dgcs': []})
                     bd['n_frags'] += dicts['bank']['n_frags']
@@ -500,13 +541,14 @@ def main(argv=None) -> int:
                     bd['dgcs'].extend(dicts['bank']['dgcs'])
 
     methods = (['startle-oracle']
-               + (['startle-bank'] if a.bank else [])
-               + (['startle-adapt'] if a.bank and a.adapt_prior is not None else [])
+               + (['startle-meta'] if a.meta else [])
+               + (['startle-bank'] if a.bank and not a.meta else [])
+               + (['startle-adapt'] if a.bank and not a.meta and a.adapt_prior is not None else [])
                + (['startle-self'] if a.self_train else [])
                + ([] if a.no_pyrodigal else ['pyrodigal-meta']))
     print(f'\n== Fragment benchmark ({len(genomes)} genomes, model={a.model}, {time.monotonic() - t0:.1f}s) ==\n')
     print('=== Absolute accuracy vs Reference (and verified/silver starts) ===')
-    print(f'{"method":15s} {"len_bp":>7s} | {"sens":>6s} {"prec":>6s} {"comp_s":>6s} {"part_s":>6s} {"p5_s":>6s} {"p3_s":>6s} {"p11_s":>6s} | {"part_p":>6s} | {"ver%":>6s} {"sil%":>6s}')
+    print(f'{"method":15s} {"len_bp":>7s} | {"sens":>6s} {"prec":>6s} {"comp_s":>6s} {"part_s":>6s} {"p5_s":>6s} {"p3_s":>6s} {"p11_s":>6s} | {"part_p":>6s} | {"ver%":>6s} {"sil%":>6s} | {"Mb/s":>5s}')
     for L in lengths:
         for m in methods:
             if (m, L) not in pooled:
@@ -514,11 +556,13 @@ def main(argv=None) -> int:
             r = pooled[(m, L)]['ref']
             v = pooled[(m, L)]['ver']
             s = pooled[(m, L)]['sil']
+            tm = timing.get((m, L))
+            mbs = f'{(tm[1] / 1e6) / tm[0]:5.2f}' if tm and tm[0] > 0 else '  -  '
             print(f'{m:15s} {L:7d} | {_pct(r["tp"], r["n_truth"])} {_pct(r["tp"], r["n_pred"])} '
                   f'{_pct(r["tp_comp"], r["n_truth_comp"])} {_pct(r["tp_part"], r["n_truth_part"])} '
                   f'{_pct(r["tp_p5"], r["n_truth_p5"])} {_pct(r["tp_p3"], r["n_truth_p3"])} {_pct(r["tp_p11"], r["n_truth_p11"])} | '
                   f'{_pct(r["tp_part"], r["n_pred_part"])} | '
-                  f'{_pct(v.get("st_correct", 0), v.get("st_found", 0))} {_pct(s.get("st_correct", 0), s.get("st_found", 0))}')
+                  f'{_pct(v.get("st_correct", 0), v.get("st_found", 0))} {_pct(s.get("st_correct", 0), s.get("st_found", 0))} | {mbs}')
 
     print('\n=== Agreement with Condition 1 (full-genome self-trained calls) ===')
     print(f'{"method":15s} {"len_bp":>7s} | {"c1_rec":>6s} {"c1_prc":>6s} {"comp_r":>6s} {"part_r":>6s} {"p5_r":>6s} {"p3_r":>6s} {"p11_r":>6s} | {"st_agr":>6s}')
