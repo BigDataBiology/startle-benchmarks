@@ -52,11 +52,12 @@ def test_parse_model_signature(tmp_path):
     ]) + '\n'
     p = tmp_path / 'm.model'
     p.write_text(text)
-    hex_c, ctx, starts, gc = bank.parse_model_signature(p)
+    hex_c, motif, starts, gc = bank.parse_model_signature(p)
     assert hex_c.shape == (4096,)
     assert math.isclose(float(hex_c.sum()), 1.0, rel_tol=1e-9)
-    assert ctx.shape == (30, 4)
-    assert np.allclose(ctx.sum(axis=1), 1.0)
+    assert motif.shape == (120,)
+    # Equal chosen/upstream/downstream counts give zero log-odds everywhere.
+    assert np.allclose(motif, 0.0)
     assert starts.shape == (3,)
     assert math.isclose(float(starts.sum()), 1.0, rel_tol=1e-9)
     assert math.isclose(gc, 0.6, rel_tol=1e-9)

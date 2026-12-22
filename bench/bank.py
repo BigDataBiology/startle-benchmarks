@@ -143,14 +143,19 @@ def _train_one(args):
 
 
 def parse_model_signature(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """Extract normalized (coding_hexamers[4096], upstream_context[30,4], starts[3], gc)
-    distributions from a `startle-model v1` file for JSD clustering."""
+    """Extract `(coding_hexamers[4096], motif_pwm[120], starts[3], gc)` from a
+    `startle-model v1` file for clustering.
+
+    `motif_pwm` is the flattened 30x4 upstream log-odds matrix
+    `ln P(base | chosen) - ln Q(base | rival)` (orthogonal to genomic GC,
+    directly separating SD, non-SD, leaderless, and Archaeal TATA initiation).
+    """
     lines = path.read_text().splitlines()
     i = 0
     hex_c = None
     bg_bases = None
     starts = None
-    ctx = None
+    motif = None
     while i < len(lines):
         ln = lines[i].strip()
         if ln.startswith('hexamers_coding '):
@@ -169,22 +174,21 @@ def parse_model_signature(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarra
             s = np.array([float(x) for x in ln.split()[1:4]], dtype=np.float64) + 1.0
             starts = s / s.sum()
         elif ln.startswith('context ') and ln != 'context none':
-            # Read first 30 rows (UP slots of `chosen`).
-            rows = []
-            for k in range(30):
-                rows.append([float(x) for x in lines[i + 1 + k].split()])
-            arr = np.array(rows, dtype=np.float64) + 1.0
-            arr /= arr.sum(axis=1, keepdims=True)
-            ctx = arr
-            # Skip past chosen(45)+upstream(45)+downstream(45)
+            # Read UP=30 rows of chosen(0..45), upstream(45..90), downstream(90..135).
+            ch = np.array([[float(x) for x in lines[i + 1 + k].split()] for k in range(30)], dtype=np.float64) + 1.0
+            up = np.array([[float(x) for x in lines[i + 46 + k].split()] for k in range(30)], dtype=np.float64) + 1.0
+            dn = np.array([[float(x) for x in lines[i + 91 + k].split()] for k in range(30)], dtype=np.float64) + 1.0
+            pc = ch / ch.sum(axis=1, keepdims=True)
+            po = 0.5 * (up / up.sum(axis=1, keepdims=True)) + 0.5 * (dn / dn.sum(axis=1, keepdims=True))
+            motif = (np.log(pc) - np.log(po)).ravel()
             i += 1 + 135
             continue
         i += 1
     assert hex_c is not None and bg_bases is not None and starts is not None
-    if ctx is None:
-        ctx = np.full((30, 4), 0.25)
+    if motif is None:
+        motif = np.zeros(120, dtype=np.float64)
     gc = float((bg_bases[1] + bg_bases[2]) / max(1.0, bg_bases.sum()))
-    return hex_c, ctx, starts, gc
+    return hex_c, motif, starts, gc
 
 
 def jsd_matrix(probs: np.ndarray) -> np.ndarray:
@@ -243,16 +247,18 @@ def cluster_table(entries: list[tuple[str, int, Path, dict]], k: int, prefix: st
         return []
     sigs = [parse_model_signature(e[2]) for e in entries]
     hex_m = np.stack([s[0] for s in sigs])
-    # Context: average JSD across the 30 upstream positions.
-    ctx_m = np.stack([s[1] for s in sigs])  # [N, 30, 4]
-    st_m = np.stack([s[2] for s in sigs])   # [N, 3]
+    motif_m = np.stack([s[1] for s in sigs])  # [N, 120]
+    st_m = np.stack([s[2] for s in sigs])     # [N, 3]
     gcs = [s[3] for s in sigs]
 
     d_hex = jsd_matrix(hex_m)
-    d_ctx = sum(jsd_matrix(ctx_m[:, pos, :]) for pos in range(ctx_m.shape[1])) / ctx_m.shape[1]
+    # Pairwise RMS Euclidean distance on the 30x4 upstream log-odds PWM.
+    sq = np.sum(motif_m * motif_m, axis=1)
+    d2 = np.maximum(0.0, sq[:, None] + sq[None, :] - 2.0 * (motif_m @ motif_m.T))
+    d_motif = np.sqrt(d2 / motif_m.shape[1])
     d_st = jsd_matrix(st_m)
-    # Weight coding + context + starts (hexamer JSD p50 ~0.14, per-slot ctx JSD p50 ~0.021).
-    dist = d_hex + 5.0 * d_ctx + 0.5 * d_st
+    # Balanced coding hexamers (p50 ~0.14) + GC-orthogonal motif PWM (0.5 * p50 ~0.19) + starts.
+    dist = d_hex + 0.5 * d_motif + 0.5 * d_st
 
     medoids, assign = k_medoids(dist, k)
     clusters = []
@@ -276,8 +282,8 @@ def main(argv=None) -> int:
     p.add_argument('--k11', type=int, default=44, help='number of table-11 clusters')
     p.add_argument('--k4', type=int, default=3, help='number of table-4 (TGA=Trp) clusters')
     p.add_argument('--k25', type=int, default=3, help='number of table-25 (TGA=Gly) clusters')
-    p.add_argument('--n-bact', type=int, default=350)
-    p.add_argument('--n-arch', type=int, default=100)
+    p.add_argument('--n-bact', type=int, default=900)
+    p.add_argument('--n-arch', type=int, default=170)
     p.add_argument('--n-t4', type=int, default=30)
     p.add_argument('--n-t25', type=int, default=30)
     p.add_argument('--model', default='coding-start-context-mix-length-beta-seed-overlap-gen-stopfree')
