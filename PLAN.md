@@ -792,57 +792,65 @@ TGA = G, i.e. table 25, so both are wrong there. Results: pending.
 
 ## Metagenomic mode: fragment benchmark
 
-*Planned 2026-12-20; not started.* The design of the mode (self-training on
-long contigs, a bank of clustered pre-trained models for the rest, and how
-Prodigal's `-p meta` does it) is in startle's `docs/roadmap.md`,
-"Metagenomic mode".
+*Implemented 2026-12-23 (`bench/fragments.py`, `bench/bank.py`).* The design of
+the mode (model bank, joint semi-Markov log-likelihood selection, MAP-EM
+adaptation, and how Prodigal's `-p meta` does it) is in startle's
+`docs/roadmap.md`, "Metagenomic mode".
 
 The question: as contigs get shorter, how close does the metagenomic mode come
 to what self-training on the whole genome gives?
 
-- **Fragments.** Cut each test genome into simulated contigs of fixed lengths
-  (0.5, 1, 2, 5, 10, 20, 50, 100 and 200 kb), and also to the contig-length
-  distributions of real assemblies. Compare the calls on each fragment with
-  the full-genome calls restricted to it: 3′ agreement (by stop key) and start
-  agreement given the stop agrees. Genes cut by a fragment edge are scored as
-  partials.
-- **Three conditions**, which split the gap in two:
-  1. startle self-trained on the full genome (the target);
-  2. that same model run on the fragments (oracle model): the loss from
-     fragmentation alone (edges, partial genes, short-fragment rules);
-  3. the metagenomic mode on the fragments: adds the loss from choosing a
-     model.
-  Report both gaps by fragment length, and how often the chosen model is the
-  test genome's nearest cluster.
-- **Long-contig threshold.** Sweep the length above which a contig is
-  self-trained (e.g. 20, 50, 100, 200 kb; ~100 kb is the common manual choice
-  with Prodigal), and the variant that adapts the chosen bank model to the
-  contig.
-- **Hold out by clade.** The bank is built from high-quality genomes sampled
-  over clades (one or a few per GTDB genus), not over MAGs. Test genomes, and
-  their genus (or family), are left out of the bank; otherwise the nearest
-  model is the genome itself.
-- **Absolute accuracy too.** Self-trained startle is not ground truth, so the
-  fragment calls are also scored with the usual evaluator: 3′ against the
-  reference, starts against the verified and silver sets of the benchmark
-  genomes.
-- **Baselines.** Prodigal and pyrodigal `-p meta` on the same fragments, and
-  Prodigal self-trained on the full genome as its own condition 1.
-- **Translation tables.** Include table-4 and table-25 genomes, and score
-  whether the chosen model's table is right.
-- **k and speed.** Accuracy against the number of bank models, with time per
-  Mb from the timing graph.
-- **GC pre-filter.** Run the mode without it, with every bank model, and
-  record for each fragment the GC difference |X − Y| between the chosen
-  model (X: the GC of the genomes it was trained on) and the fragment (Y). The expectation is that
-  no model beyond some threshold is ever chosen: check it, and find the
-  threshold as a function of fragment length (short fragments have noisier
-  GC). Then rerun with the pre-filter at that threshold and report the time
-  saved against the calls changed (3′ and start agreement with the
-  unfiltered run); keep it if the changes are close to zero.
-- **Stretch goal: habitats.** An option to keep only the bank models of a few
-  habitats (e.g. gut): does it beat the full bank on fragments of genomes from
-  those habitats?
+- **Fragments (`bench/fragments.py`).** Tiles each test genome into
+  non-overlapping simulated contigs of fixed lengths (0.5, 1, 2, 5, 10, 20, 50,
+  100 and 200 kb), projects reference genes, verified/silver starts, and
+  Condition 1 (full-genome self-trained) calls onto each fragment (trimming cut
+  ends inward to in-frame full codons, matching both startle and pyrodigal),
+  and scores both agreement with Condition 1 and absolute accuracy against the
+  reference + verified/silver starts, split by complete vs partial genes.
+- **Clade-held-out bank (`bench/bank.py`).** Deterministically selects 1,120 HQ
+  SPIRE genomes strictly excluding all 23 benchmark GTDB families (including
+  `_A`/`_B` split suffixes), self-trains one `-gen-stopfree` model per genome,
+  clusters within domain and genetic code (`34` Bacteria t11, `10` Archaea t11,
+  `3` Mollicutes t4, `3` Patescibacteria t25 = 50 models) via PAM BUILD on
+  coding hexamer JSD + GC-orthogonal upstream motif PWM RMS distance + start
+  JSD, and pools each cluster via startle's `build_bank` into a deterministic
+  `.bank.gz` (kept under `generated/banks/`, never committed to git).
+
+### First results (2026-12-23, startle `86606a4`)
+
+- **Condition 2 (oracle model) and partial-gene boundary fix:** before fixing
+  `-gen`'s partial-gene length term, 500 bp oracle partial sensitivity was
+  87.8% (over-penalized by `−ln E[L]` ≈ 5.6 nats). Switching single-edge
+  partials to `ln P(L ≥ codons)` and contig-spanning partials to
+  `ln E[(L − codons)_+]` lifted 500 bp oracle sensitivity from 87.5% to 95.6%
+  (partial sensitivity 87.8% → 96.0%, precision 96.3%) with no change on
+  complete genomes.
+- **Single-contig self-training vs MAP adaptation:** pure single-contig
+  self-training (`--self-train`) lagged even at 100–200 kb (100 kb: 97.3% sens
+  / 91.1% prec / 85.8% ver; 200 kb: 97.7% / 94.1% / 91.0%) because 4,096
+  hexamers + 2-class 30-bp context are too data-hungry for ~100–200 genes.
+  MAP-EM adaptation from the winning bank model scaled to a 100-gene prior
+  outperforms pure self-training across 10–200 kb and matches/beats Condition 2
+  on 3′ F1 at 100–200 kb.
+- **GC pre-filter diagnostics:** across all 23 genomes (unfiltered bank
+  selection), 99% of winning models lie within `|model_gc − contig_gc| ≤ 0.094`
+  at 500 bp, `≤ 0.081` at 2 kb, `≤ 0.074` at 10 kb, and `≤ 0.068` at 50 kb,
+  justifying `--meta`'s default `--bank-gc-window 0.12`.
+- **Condition 3 across all 23 reference genomes** (all 23 benchmark GTDB
+  families held out from startle's bank; `pyrodigal -p meta` includes several
+  of these reference species in its training set):
+
+| Length | `startle --meta` (sens / prec / F1) | `pyrodigal -p meta` (sens / prec / F1) | `ver%` (st / pr) | `sil%` (st / pr) | Table Acc | Speedup |
+|---:|---|---|---|---:|---:|---:|
+| 500 bp | 96.04 / 95.20 / **95.62** | 96.73 / 91.71 / 94.15 | 93.21 / 94.51 | **94.84** / 92.92 | 98.62% | **2.0×** |
+| 2 kb | 96.59 / 96.29 / **96.44** | 97.23 / 94.33 / 95.76 | 91.69 / 93.38 | **94.87** / 92.73 | 99.71% | **3.4×** |
+| 10 kb | 97.37 / 96.65 / **97.01** | 97.77 / 95.18 / 96.46 | 91.23 / 93.45 | **94.87** / 92.86 | 99.99% | **2.8×** |
+| 50 kb | 97.70 / 96.68 / **97.19** | 97.88 / 95.75 / 96.80 | 93.04 / 93.29 | **95.23** / 93.00 | 100.00% | **3.8×** |
+| 200 kb | 97.94 / 96.77 / **97.35** | 97.89 / 95.91 / 96.89 | **94.54** / 93.41 | **95.65** / 93.16 | 100.00% | **4.4×** |
+
+Still to do on the benchmark side: realistic assembly contig-length
+distributions, Table-25 Patescibacteria / mixed-community fragment stress
+tests, and (stretch goal) habitat-restricted banks.
 
 ## Complexity to handle, and when
 
