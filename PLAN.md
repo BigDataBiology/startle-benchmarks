@@ -825,32 +825,41 @@ to what self-training on the whole genome gives?
   `ln E[(L − codons)_+]` lifted 500 bp oracle sensitivity from 87.5% to 95.6%
   (partial sensitivity 87.8% → 96.0%, precision 96.3%) with no change on
   complete genomes.
-- **Single-contig self-training vs MAP adaptation:** pure single-contig
-  self-training (`--self-train`) lagged even at 100–200 kb (100 kb: 97.3% sens
-  / 91.1% prec / 85.8% ver; 200 kb: 97.7% / 94.1% / 91.0%) because 4,096
-  hexamers + 2-class 30-bp context are too data-hungry for ~100–200 genes.
-  MAP-EM adaptation from the winning bank model scaled to a 100-gene prior
-  outperforms pure self-training across 10–200 kb and matches/beats Condition 2
-  on 3′ F1 at 100–200 kb.
+- **Single-contig self-training vs Empirical Bayes MAP adaptation:** pure
+  single-contig self-training (`--self-train`) lagged even at 100–200 kb
+  (100 kb: 97.3% sens / 91.1% prec / 85.8% ver; 200 kb: 97.7% / 94.1% / 91.0%)
+  because 4,096 hexamers + 2-class 30-bp context are too data-hungry for
+  ~100–200 genes. Threshold-free Empirical Bayes MAP-EM adaptation (estimating
+  each cluster's conjugate prior strengths directly from within-cluster member
+  dispersion in `TrainedModel::pool`, with no gene-count cutoff or fixed prior
+  size, and counting all called genes' coding bodies including partials)
+  matches or beats a manually tuned `10`/`100` prior across 0.5–200 kb and
+  matches/beats Condition 2 on 3′ F1 at 100–200 kb.
+- **Cluster-count (`k`) sweep (23 genomes, all 23 families held out):**
+  swept `k = 15, 25, 35, 50, 75, 100, 150` from the 1,120-genome SPIRE pool.
+  3′ F1 saturates quickly (500 bp: 95.53% at `k=15` to 95.72% at `k=100`;
+  200 kb: 97.26% to 97.37%), while `k=100` (2.39 MB, 1.55 Mb/s single-thread on
+  50 kb *E. coli* vs `pyrodigal -p meta` 0.42 Mb/s) beats `pyrodigal -p meta`
+  on every metric at every length:
+
+| Length | `k=50` EB (F1 / ver / sil) | `k=100` EB (F1 / ver / sil) | `pyrodigal -p meta` (F1 / ver / sil) |
+|---:|---|---|---|
+| 500 bp | **95.62** / 93.21 / **94.84** | **95.72** / **94.57** / **94.74** | 94.15 / 94.51 / 92.92 |
+| 2 kb | **96.43** / 91.72 / **94.91** | **96.51** / **93.94** / **94.86** | 95.76 / 93.38 / 92.73 |
+| 10 kb | **97.01** / 91.33 / **94.96** | **97.08** / **94.18** / **94.91** | 96.46 / 93.45 / 92.86 |
+| 50 kb | **97.18** / 92.68 / **95.35** | **97.21** / **94.65** / **95.22** | 96.80 / 93.29 / 93.00 |
+| 200 kb | **97.36** / **94.50** / **95.66** | **97.35** / **95.10** / **95.70** | 96.89 / 93.41 / 93.16 |
+
 - **GC pre-filter diagnostics:** across all 23 genomes (unfiltered bank
   selection), 99% of winning models lie within `|model_gc − contig_gc| ≤ 0.094`
   at 500 bp, `≤ 0.081` at 2 kb, `≤ 0.074` at 10 kb, and `≤ 0.068` at 50 kb,
   justifying `--meta`'s default `--bank-gc-window 0.12`.
-- **Condition 3 across all 23 reference genomes** (all 23 benchmark GTDB
-  families held out from startle's bank; `pyrodigal -p meta` includes several
-  of these reference species in its training set):
 
-| Length | `startle --meta` (sens / prec / F1) | `pyrodigal -p meta` (sens / prec / F1) | `ver%` (st / pr) | `sil%` (st / pr) | Table Acc | Speedup |
-|---:|---|---|---|---:|---:|---:|
-| 500 bp | 96.04 / 95.20 / **95.62** | 96.73 / 91.71 / 94.15 | 93.21 / 94.51 | **94.84** / 92.92 | 98.62% | **2.0×** |
-| 2 kb | 96.59 / 96.29 / **96.44** | 97.23 / 94.33 / 95.76 | 91.69 / 93.38 | **94.87** / 92.73 | 99.71% | **3.4×** |
-| 10 kb | 97.37 / 96.65 / **97.01** | 97.77 / 95.18 / 96.46 | 91.23 / 93.45 | **94.87** / 92.86 | 99.99% | **2.8×** |
-| 50 kb | 97.70 / 96.68 / **97.19** | 97.88 / 95.75 / 96.80 | 93.04 / 93.29 | **95.23** / 93.00 | 100.00% | **3.8×** |
-| 200 kb | 97.94 / 96.77 / **97.35** | 97.89 / 95.91 / 96.89 | **94.54** / 93.41 | **95.65** / 93.16 | 100.00% | **4.4×** |
-
-Still to do on the benchmark side: realistic assembly contig-length
-distributions, Table-25 Patescibacteria / mixed-community fragment stress
-tests, and (stretch goal) habitat-restricted banks.
+Still to do on the benchmark side: sweeping `k` on a large held-out MAG test
+collection on HPC (to smooth out single-genome cluster-boundary variance),
+realistic assembly contig-length distributions, Table-25 Patescibacteria /
+mixed-community fragment stress tests, and (stretch goal) habitat-restricted
+banks.
 
 ## Complexity to handle, and when
 
