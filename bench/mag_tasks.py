@@ -31,7 +31,7 @@ from . import codes, datasets, gff, impls, mags, paths, seqio
 CHOOSE_TABLE = '11,4'
 AUTO_COMMENT = re.compile(r'^# startle: translation table (\d+) chosen from 11,4: (.*)$')
 AUTO_STRETCHES = ['tga', 'taa_tag', 'tgg']
-AUTO_FLOAT_FIELDS = ['ln_bf_4', 'ln_bf_mixed', 'mixed_share_4', 'density_11', 'density_4']
+AUTO_FLOAT_FIELDS = ['ln_bf_4', 'ln_bf_mixed', 'mixed_share_4', 'taa_tag_kappa', 'tgg_kappa', 'density_11', 'density_4']
 
 # The columns of CheckM2's quality_report.tsv that are kept (those that exist:
 # with --genes, it reports no table, coding density or contig statistics).
@@ -46,7 +46,9 @@ def parse_auto_comment(gff_path) -> dict:
     ends and after internal TGG codons, and how many coding continues past
     (`tga_n`, `tga_continues`, `taa_tag_n`, ..., `tgg_continues`); the Bayes
     factors against table 11 (`ln_bf_4`, `ln_bf_mixed`), `mixed_share_4`,
-    both coding densities (`density_4` None if table 4 was not called) and
+    the concentrations of the two controls' rates across contigs
+    (`taa_tag_kappa`, `tgg_kappa`: smaller, more spread; None before startle
+    a907587), both coding densities (`density_4` None if table 4 was not called) and
     whether the genome was flagged `mixed_code`."""
     out = None
     with open(gff_path) as f:
@@ -63,7 +65,9 @@ def parse_auto_comment(gff_path) -> dict:
                     cont, n = fields[f'{k}_continues'].split('/')
                     out[f'{k}_n'], out[f'{k}_continues'] = int(n), int(cont)
                 for k in AUTO_FLOAT_FIELDS:
-                    out[k] = None if fields[k] == 'NA' else float(fields[k])
+                    # The kappas are absent before startle a907587.
+                    v = fields.get(k, 'NA')
+                    out[k] = None if v == 'NA' else float(v)
     if out is None:
         raise ValueError(f'No automatic-table comment in {gff_path}')
     return out
