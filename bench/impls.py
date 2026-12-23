@@ -182,7 +182,7 @@ def startle_commit() -> str:
 
 def _startle_argv(variant_args):
     def argv(genome, table, out, stops=None):
-        a = [str(paths.STARTLE_BIN), '-i', genome, '-o', out, '-g', str(table), *variant_args]
+        a = [str(paths.STARTLE_BIN), 'predict', '-i', genome, '-o', out, '-g', str(table), *variant_args]
         if stops is not None:
             a += ['--stops', stops]
         return a

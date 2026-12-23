@@ -81,7 +81,7 @@ def main(argv=None) -> int:
         for mode, mode_args in modes.items():
             out = paths.quickscore_output(lab, g.genome_id, mode)
             out.parent.mkdir(parents=True, exist_ok=True)
-            argv_run = [a.binary, '-i', str(files.genome), '-o', str(out), '-g', str(g.translation_table),
+            argv_run = [a.binary, 'predict', '-i', str(files.genome), '-o', str(out), '-g', str(g.translation_table),
                         *extra, *mode_args]
             t = time.monotonic()
             r = subprocess.run(argv_run, stderr=subprocess.PIPE, text=True)

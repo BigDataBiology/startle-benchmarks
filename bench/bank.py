@@ -7,17 +7,16 @@
 3. Clusters models *within each translation table* by Jensen-Shannon divergence
    of coding hexamers + upstream start context + start-codon usage using
    k-medoids (PAM).
-4. Pools each cluster's members via `startle`'s `build_bank` example into a
-   single `startle-bank v1` file.
+4. Pools each cluster's members via `startle bank build` into a single
+   `startle-bank v1` file (optionally `.gz`).
 
-    pixi run python -m bench.bank --out generated/banks/spire_k50.bank --k11 45 --k4 5
+    pixi run python -m bench.bank --out generated/banks/spire_k50.bank.gz
 """
 
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
-import gzip
 import math
 import subprocess
 import sys
@@ -135,11 +134,9 @@ def _train_one(args):
     fa = paths.spire_mag(gid)
     mpath = out_dir / f'{gid}.t{tbl}.model'
     if not mpath.exists():
-        gff_out = out_dir / f'{gid}.t{tbl}.gff'
-        subprocess.run([binary, '-i', str(fa), '-o', str(gff_out), '-g', str(tbl),
+        subprocess.run([binary, 'predict', '-i', str(fa), '-g', str(tbl),
                         '--model', model_name, '--save-model', str(mpath)],
                        check=True, capture_output=True)
-        gff_out.unlink(missing_ok=True)
     return gid, tbl, mpath, row
 
 
@@ -291,7 +288,6 @@ def main(argv=None) -> int:
     p.add_argument('--model', default='coding-start-context-mix-length-beta-seed-overlap-gen-stopfree')
     p.add_argument('--models-dir', default=str(paths.GENERATED_DIR / 'bank_models'))
     p.add_argument('--binary', default=str(paths.STARTLE_BIN))
-    p.add_argument('--build-bank-bin', default=str(paths.STARTLE_DIR / 'target' / 'release' / 'examples' / 'build_bank'))
     p.add_argument('--workers', type=int, default=8)
     a = p.parse_args(argv)
 
@@ -320,19 +316,13 @@ def main(argv=None) -> int:
 
     out_path = Path(a.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    is_gz = out_path.name.endswith('.gz')
-    plain_path = out_path.with_suffix('') if is_gz else out_path
+    plain_path = out_path.with_suffix('') if out_path.name.endswith('.gz') else out_path
     spec_path = plain_path.with_suffix('.spec.tsv')
     with open(spec_path, 'w') as f:
         for name, mpaths in clusters:
             for mp in mpaths:
                 f.write(f'{name}\t{mp}\n')
-    subprocess.run([a.build_bank_bin, str(plain_path), str(spec_path)], check=True)
-    if is_gz:
-        with open(plain_path, 'rb') as src, open(out_path, 'wb') as raw:
-            with gzip.GzipFile(filename='', mode='wb', compresslevel=9, fileobj=raw, mtime=0) as gz:
-                gz.write(src.read())
-        plain_path.unlink()
+    subprocess.run([a.binary, 'bank', 'build', '-o', str(out_path), '--spec', str(spec_path)], check=True)
     print(f'Built {out_path} ({len(clusters)} models, {out_path.stat().st_size / 1e6:.2f} MB) in {time.monotonic() - t0:.1f}s', flush=True)
     return 0
 

@@ -351,7 +351,7 @@ def _run_genome(args):
         # Condition 1: full-genome self-trained startle (and save its model).
         st_full_gff = td / 'st_full.gff'
         st_model = td / 'st.model'
-        subprocess.run([binary, '-i', str(files.genome), '-o', str(st_full_gff), '-g', tbl,
+        subprocess.run([binary, 'predict', '-i', str(files.genome), '-o', str(st_full_gff), '-g', tbl,
                         '--model', model, '--save-model', str(st_model)],
                        check=True, capture_output=True)
         st_full_cds = gff.read_cds(st_full_gff)
@@ -377,7 +377,7 @@ def _run_genome(args):
             # Condition 2: oracle full-genome startle model on fragments.
             out_oracle = td / f'st_oracle_{L}.gff'
             t_s = time.monotonic()
-            subprocess.run([binary, '-i', str(fa), '-o', str(out_oracle), '--load-model', str(st_model)],
+            subprocess.run([binary, 'predict', '-i', str(fa), '-o', str(out_oracle), '--load-model', str(st_model)],
                            check=True, capture_output=True)
             dt_oracle = time.monotonic() - t_s
             preds = gff.read_cds(out_oracle)
@@ -391,11 +391,11 @@ def _run_genome(args):
 
             if use_meta:
                 out_meta = td / f'st_meta_{L}.gff'
-                cmd_m = [binary, '-i', str(fa), '-o', str(out_meta), '--meta', '-v']
+                cmd_m = [binary, 'predict', '-i', str(fa), '-o', str(out_meta), '--meta', '-v']
                 if bank_path is not None:
-                    cmd_m += ['--load-bank', bank_path]
+                    cmd_m += ['--bank', bank_path]
                 if gc_window is not None:
-                    cmd_m += ['--bank-gc-window', str(gc_window)]
+                    cmd_m += ['--gc-window', str(gc_window)]
                 if adapt_prior is not None:
                     cmd_m += ['--adapt-prior', str(adapt_prior)]
                 t_s = time.monotonic()
@@ -414,9 +414,9 @@ def _run_genome(args):
             if bank_path is not None and not use_meta:
                 # Condition 3: metagenomic model bank (no oracle).
                 out_bank = td / f'st_bank_{L}.gff'
-                cmd = [binary, '-i', str(fa), '-o', str(out_bank), '--load-bank', bank_path, '-v']
+                cmd = [binary, 'predict', '-i', str(fa), '-o', str(out_bank), '--bank', bank_path, '-v']
                 if gc_window is not None:
-                    cmd += ['--bank-gc-window', str(gc_window)]
+                    cmd += ['--gc-window', str(gc_window)]
                 t_s = time.monotonic()
                 p_bank = subprocess.run(cmd, check=True, capture_output=True, text=True)
                 dt_bank = time.monotonic() - t_s
@@ -431,10 +431,10 @@ def _run_genome(args):
                 }
                 if adapt_prior is not None:
                     out_ad = td / f'st_bank_ad_{L}.gff'
-                    cmd_ad = [binary, '-i', str(fa), '-o', str(out_ad), '--load-bank', bank_path,
+                    cmd_ad = [binary, 'predict', '-i', str(fa), '-o', str(out_ad), '--bank', bank_path,
                               '--adapt-prior', str(adapt_prior)]
                     if gc_window is not None:
-                        cmd_ad += ['--bank-gc-window', str(gc_window)]
+                        cmd_ad += ['--gc-window', str(gc_window)]
                     t_s = time.monotonic()
                     subprocess.run(cmd_ad, check=True, capture_output=True, text=True)
                     dt_ad = time.monotonic() - t_s
@@ -458,7 +458,7 @@ def _run_genome(args):
                     sfa = td / 'one.fna'
                     sout = td / 'one.gff'
                     sfa.write_text(f'>{fr.frag_id}\n{fr.seq}\n')
-                    subprocess.run([binary, '-i', str(sfa), '-o', str(sout), '-g', tbl, '--model', model],
+                    subprocess.run([binary, 'predict', '-i', str(sfa), '-o', str(sout), '-g', tbl, '--model', model],
                                    check=True, capture_output=True)
                     self_preds.extend(gff.read_cds(sout))
                 results[('startle-self', L)] = {
