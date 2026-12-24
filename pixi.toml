@@ -15,7 +15,7 @@ pyrodigal = ">=3.5"
 prodigal = "2.6.3.*"
 pandas = ">=2.2"
 pytest = ">=8"
-rust = ">=1.85"
+rust = ">=1.92"
 time = ">=1.10,<2"
 polars = ">=2.2.0,<3"
 
