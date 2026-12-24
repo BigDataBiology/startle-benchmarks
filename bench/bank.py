@@ -134,8 +134,11 @@ def _train_one(args):
     fa = paths.spire_mag(gid)
     mpath = out_dir / f'{gid}.t{tbl}.model'
     if not mpath.exists():
+        comment = (f"genome={gid} table={tbl} domain={row['domain']} "
+                   f"phylum={row['phylum']} family={row['family']} genus={row['genus']}")
         subprocess.run([binary, 'predict', '-i', str(fa), '-g', str(tbl),
-                        '--model', model_name, '--save-model', str(mpath)],
+                        '--model', model_name, '--save-model', str(mpath),
+                        '--model-comment', comment],
                        check=True, capture_output=True)
     return gid, tbl, mpath, row
 
@@ -322,7 +325,10 @@ def main(argv=None) -> int:
         for name, mpaths in clusters:
             for mp in mpaths:
                 f.write(f'{name}\t{mp}\n')
-    subprocess.run([a.binary, 'bank', 'build', '-o', str(out_path), '--spec', str(spec_path)], check=True)
+    bank_comment = (f"spire-hq-holdout b11={nb}->{a.k_bact} a11={na}->{a.k_arch} "
+                    f"t4={n4}->{a.k4} t25={n25}->{a.k25} model={a.model}")
+    subprocess.run([a.binary, 'bank', 'build', '-o', str(out_path),
+                    '--spec', str(spec_path), '--comment', bank_comment], check=True)
     print(f'Built {out_path} ({len(clusters)} models, {out_path.stat().st_size / 1e6:.2f} MB) in {time.monotonic() - t0:.1f}s', flush=True)
     return 0
 
