@@ -57,26 +57,43 @@ BENCHMARK_FAMILIES = frozenset({
 })
 
 
-def select_hq_genera(n_bact: int = 350, n_arch: int = 100, n_t4: int = 30, n_t25: int = 30) -> list[dict]:
-    """Select clade-diverse HQ SPIRE MAGs (1 per GTDB genus for table 11 and
-    table 25, 1 per species for rarer table 4 lineages; strictly holding out all
-    benchmark families)."""
+def select_hq_genera(
+    n_bact: int = 350,
+    n_arch: int = 100,
+    n_t4: int = 30,
+    n_t25: int = 30,
+    hq_tier: str = 'strict',
+    include_no_genus: bool = False,
+) -> list[dict]:
+    """Select clade-diverse HQ SPIRE MAGs (1 per GTDB genus for table 11,
+    optionally plus 1 per lowest-rank fallback clade for `genus == null`, and
+    1 per species/genus for rarer recoded lineages; strictly holding out all
+    benchmark families). Passing `0` for any `n_*` limit keeps all eligible
+    clades."""
     dl = set(mags.downloaded('spire'))
     gm = (pl.read_csv(paths.external_collection_dir('spire') / 'spire_v1_genome_metadata.tsv.gz',
                       separator='\t',
                       columns=['genome_id', 'spire_cluster', 'genome_size', 'n_contigs', 'translation_table',
                                'completeness', 'contamination', 'gunc_pass',
-                               'domain', 'phylum', 'family', 'genus'],
-                      infer_schema_length=10000)
-          .filter(pl.col('genome_id').is_in(dl))
-          .filter(pl.col('family').is_not_null() & (pl.col('family') != ''))
-          .filter(~pl.col('family').str.replace(r'_[A-Z]+$', '').is_in(BENCHMARK_FAMILIES))
-          .filter(pl.col('genus').is_not_null() & (pl.col('genus') != '')))
+                               'domain', 'phylum', 'order', 'family', 'genus'],
+                      infer_schema_length=None, null_values=[''])
+          .filter(pl.col('genome_id').is_in(dl)))
+    if include_no_genus:
+        gm = gm.filter(
+            pl.col('family').is_null()
+            | ~pl.col('family').str.replace(r'_[A-Z]+$', '').is_in(BENCHMARK_FAMILIES)
+        )
+    else:
+        gm = (gm
+              .filter(pl.col('family').is_not_null() & (pl.col('family') != ''))
+              .filter(~pl.col('family').str.replace(r'_[A-Z]+$', '').is_in(BENCHMARK_FAMILIES))
+              .filter(pl.col('genus').is_not_null() & (pl.col('genus') != '')))
     cod = (pl.read_csv(paths.RESULTS_DIR / 'genetic_code' / 'codetta.tsv', separator='\t')
            .filter(pl.col('source') == 'spire')
            .select('genome_id', codetta='codetta_table', tga_n='tga_n_used'))
     j = gm.join(cod, on='genome_id', how='inner').with_columns(
-        qscore=pl.col('completeness') - 5.0 * pl.col('contamination')
+        qscore=pl.col('completeness') - 5.0 * pl.col('contamination'),
+        clade_key=pl.coalesce([pl.col('genus'), pl.col('family'), pl.col('order'), pl.col('spire_cluster')]),
     )
 
     def best_per(df: pl.DataFrame, col: str) -> pl.DataFrame:
@@ -84,42 +101,67 @@ def select_hq_genera(n_bact: int = 350, n_arch: int = 100, n_t4: int = 30, n_t25
                 .unique(col, keep='first', maintain_order=True))
 
     def pick_balanced(df: pl.DataFrame, limit: int, by: str = 'phylum') -> pl.DataFrame:
+        if limit <= 0 or df.height <= limit:
+            return df.sort(['genome_id'])
         # Round-robin across `by` so rare clades are represented before taking
         # additional members from common clades.
-        df = df.sort([by, 'qscore', 'genome_id'], descending=[False, True, False])
-        df = df.with_columns(rank_in=pl.int_range(pl.len()).over(by))
-        return df.sort(['rank_in', by, 'genome_id']).head(limit).drop('rank_in')
+        key = pl.col(by).fill_null('__unknown__')
+        df = df.with_columns(_by=key).sort(['_by', 'qscore', 'genome_id'], descending=[False, True, False])
+        df = df.with_columns(rank_in=pl.int_range(pl.len()).over('_by'))
+        return df.sort(['rank_in', '_by', 'genome_id']).head(limit).drop(['rank_in', '_by'])
 
-    bact = best_per(j.filter(
-        (pl.col('domain') == 'Bacteria') & (pl.col('completeness') >= 95) & (pl.col('contamination') < 2)
-        & (pl.col('n_contigs') <= 100) & (pl.col('gunc_pass') == True)  # noqa: E712
-        & (pl.col('translation_table') == 11) & (pl.col('codetta') == 11)
-    ), 'genus')
-    bact = pick_balanced(bact, n_bact).with_columns(train_table=pl.lit(11), cluster_group=pl.lit('b11'))
+    group_col = 'clade_key' if include_no_genus else 'genus'
+    if hq_tier == 'mimag':
+        bact_src = j.filter(
+            (pl.col('domain') == 'Bacteria') & (pl.col('completeness') >= 90) & (pl.col('contamination') < 5)
+            & (pl.col('gunc_pass') == True) & (pl.col('codetta') == 11)  # noqa: E712
+        )
+        arch_src = j.filter(
+            (pl.col('domain') == 'Archaea') & (pl.col('completeness') >= 90) & (pl.col('contamination') < 5)
+            & (pl.col('gunc_pass') == True) & (pl.col('codetta') == 11)  # noqa: E712
+        )
+        t4_src = j.filter(
+            (pl.col('completeness') >= 85) & (pl.col('contamination') < 5)
+            & (pl.col('codetta') == 4) & (pl.col('tga_n') >= 100)
+            & pl.col('spire_cluster').is_not_null() & (pl.col('spire_cluster') != '')
+        )
+        t25_src = j.filter(
+            (pl.col('completeness') >= 85) & (pl.col('contamination') < 5)
+            & (pl.col('codetta') == 25) & (pl.col('tga_n') >= 100)
+            & pl.col('spire_cluster').is_not_null() & (pl.col('spire_cluster') != '')
+        )
+        t25_key = 'spire_cluster'
+    else:
+        bact_src = j.filter(
+            (pl.col('domain') == 'Bacteria') & (pl.col('completeness') >= 95) & (pl.col('contamination') < 2)
+            & (pl.col('n_contigs') <= 100) & (pl.col('gunc_pass') == True)  # noqa: E712
+            & (pl.col('translation_table') == 11) & (pl.col('codetta') == 11)
+        )
+        arch_src = j.filter(
+            (pl.col('domain') == 'Archaea') & (pl.col('completeness') >= 90) & (pl.col('contamination') < 3)
+            & (pl.col('n_contigs') <= 150) & (pl.col('codetta') == 11)
+        )
+        t4_src = j.filter(
+            (pl.col('completeness') >= 85) & (pl.col('contamination') < 3)
+            & (pl.col('n_contigs') <= 150) & (pl.col('codetta') == 4) & (pl.col('tga_n') >= 100)
+            & pl.col('spire_cluster').is_not_null() & (pl.col('spire_cluster') != '')
+        )
+        t25_src = j.filter(
+            (pl.col('completeness') >= 85) & (pl.col('contamination') < 3)
+            & (pl.col('n_contigs') <= 150) & (pl.col('codetta') == 25) & (pl.col('tga_n') >= 100)
+        )
+        t25_key = group_col
 
-    arch = best_per(j.filter(
-        (pl.col('domain') == 'Archaea') & (pl.col('completeness') >= 90) & (pl.col('contamination') < 3)
-        & (pl.col('n_contigs') <= 150) & (pl.col('codetta') == 11)
-    ), 'genus')
-    arch = pick_balanced(arch, n_arch).with_columns(train_table=pl.lit(11), cluster_group=pl.lit('a11'))
-
-    # Separate table 4 (TGA=Trp, Mollicutes) from table 25 (TGA=Gly,
-    # Patescibacteria): both use stop set {TAA, TAG} (startle table 4) but have
-    # very different TGA frequencies and codon/hexamer usage.
-    t4_src = j.filter(
-        (pl.col('completeness') >= 85) & (pl.col('contamination') < 3)
-        & (pl.col('n_contigs') <= 150) & (pl.col('codetta') == 4) & (pl.col('tga_n') >= 100)
-        & pl.col('spire_cluster').is_not_null() & (pl.col('spire_cluster') != '')
+    bact = pick_balanced(best_per(bact_src, group_col), n_bact).with_columns(
+        train_table=pl.lit(11), cluster_group=pl.lit('b11')
+    )
+    arch = pick_balanced(best_per(arch_src, group_col), n_arch).with_columns(
+        train_table=pl.lit(11), cluster_group=pl.lit('a11')
     )
     t4 = pick_balanced(best_per(t4_src, 'spire_cluster'), n_t4, by='genus').with_columns(
         train_table=pl.lit(4), cluster_group=pl.lit('t4')
     )
-
-    t25_src = j.filter(
-        (pl.col('completeness') >= 85) & (pl.col('contamination') < 3)
-        & (pl.col('n_contigs') <= 150) & (pl.col('codetta') == 25) & (pl.col('tga_n') >= 100)
-    )
-    t25 = pick_balanced(best_per(t25_src, 'genus'), n_t25, by='family').with_columns(
+    t25 = pick_balanced(best_per(t25_src, t25_key), n_t25, by='family').with_columns(
         train_table=pl.lit(4), cluster_group=pl.lit('t25')
     )
 
@@ -192,34 +234,67 @@ def parse_model_signature(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarra
     return hex_c, motif, starts, gc
 
 
-def jsd_matrix(probs: np.ndarray) -> np.ndarray:
-    """Pairwise Jensen-Shannon divergence for rows of `probs` (shape [N, D])."""
+def _jsd_block_worker(args: tuple[np.ndarray, np.ndarray, int, int, int]) -> tuple[int, int, np.ndarray]:
+    probs, p_log_p, i0, i1, block = args
+    n = probs.shape[0]
+    out = np.zeros((i1 - i0, n), dtype=np.float64)
+    for ii, i in enumerate(range(i0, i1)):
+        pi = probs[i]
+        plpi = p_log_p[i]
+        for j0 in range(i + 1, n, block):
+            j1 = min(n, j0 + block)
+            m = 0.5 * (pi + probs[j0:j1])
+            js = 0.5 * (plpi + p_log_p[j0:j1]) - np.sum(m * np.log(m), axis=1)
+            np.maximum(js, 0.0, out=js)
+            out[ii, j0:j1] = js
+    return i0, i1, out
+
+
+def jsd_matrix(probs: np.ndarray, block: int = 128, workers: int = 1) -> np.ndarray:
+    """Pairwise Jensen-Shannon divergence for rows of `probs` (shape [N, D]),
+    computed in cache-friendly blocks (and optionally across threads, since
+    NumPy releases the GIL during log/sum) with bit-for-bit identical output."""
     n = probs.shape[0]
     log_p = np.log(probs)
+    p_log_p = np.sum(probs * log_p, axis=1)
+    if workers > 1 and n >= 256:
+        step = max(16, n // (workers * 4))
+        chunks = [(probs, p_log_p, i0, min(n, i0 + step), block) for i0 in range(0, n, step)]
+        d = np.zeros((n, n), dtype=np.float64)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            for i0, i1, sub in ex.map(_jsd_block_worker, chunks):
+                d[i0:i1] = sub
+        return d + d.T
     d = np.zeros((n, n), dtype=np.float64)
     for i in range(n):
-        m = 0.5 * (probs[i] + probs[i + 1:])
-        log_m = np.log(m)
-        kl1 = np.sum(probs[i] * (log_p[i] - log_m), axis=1)
-        kl2 = np.sum(probs[i + 1:] * (log_p[i + 1:] - log_m), axis=1)
-        js = 0.5 * (kl1 + kl2)
-        d[i, i + 1:] = js
-        d[i + 1:, i] = js
+        pi = probs[i]
+        plpi = p_log_p[i]
+        for j0 in range(i + 1, n, block):
+            j1 = min(n, j0 + block)
+            pj = probs[j0:j1]
+            m = 0.5 * (pi + pj)
+            # JSD(p, q) = 0.5*(H(p) + H(q)) - H(m) => 0.5*(sum p log p + sum q log q) - sum m log m
+            js = 0.5 * (plpi + p_log_p[j0:j1]) - np.sum(m * np.log(m), axis=1)
+            np.maximum(js, 0.0, out=js)
+            d[i, j0:j1] = js
+            d[j0:j1, i] = js
     return d
 
 
-def k_medoids(dist: np.ndarray, k: int) -> tuple[list[int], np.ndarray]:
+def k_medoids(dist: np.ndarray, k: int, weights: np.ndarray | None = None) -> tuple[list[int], np.ndarray]:
     """Deterministic PAM k-medoids: greedy BUILD (each new medoid maximizes
-    total cost reduction, avoiding outlier singletons) + alternating update."""
+    weighted total cost reduction, avoiding outlier singletons) + alternating
+    update."""
     n = dist.shape[0]
     k = min(k, n)
-    # PAM BUILD: first medoid minimizes total distance; each subsequent medoid
-    # maximizes sum_i max(0, cur_min_d[i] - dist[i, cand]).
-    first = int(np.argmin(dist.sum(axis=1)))
+    w = np.ones(n, dtype=np.float64) if weights is None else np.asarray(weights, dtype=np.float64)
+    # PAM BUILD: first medoid minimizes weighted total distance; each subsequent
+    # medoid maximizes sum_i w_i * max(0, cur_min_d[i] - dist[i, cand]).
+    first = int(np.argmin(w @ dist))
     medoids = [first]
     cur_min = dist[:, first].copy()
     while len(medoids) < k:
-        gains = np.maximum(0.0, cur_min[:, None] - dist).sum(axis=0)
+        gains = w @ np.maximum(0.0, cur_min[:, None] - dist)
         gains[medoids] = -1.0
         nxt = int(np.argmax(gains))
         medoids.append(nxt)
@@ -233,7 +308,7 @@ def k_medoids(dist: np.ndarray, k: int) -> tuple[list[int], np.ndarray]:
             if len(members) == 0:
                 continue
             sub = dist[np.ix_(members, members)]
-            best_local = members[int(np.argmin(sub.sum(axis=1)))]
+            best_local = members[int(np.argmin(w[members] @ sub))]
             if best_local != medoids[c]:
                 medoids[c] = int(best_local)
                 changed = True
@@ -243,25 +318,56 @@ def k_medoids(dist: np.ndarray, k: int) -> tuple[list[int], np.ndarray]:
     return medoids, assign
 
 
-def cluster_table(entries: list[tuple[str, int, Path, dict]], k: int, prefix: str) -> list[tuple[str, list[Path]]]:
-    if not entries:
-        return []
+def compute_family_weights(entries: list[tuple[str, int, Path, dict]], mode: str) -> np.ndarray | None:
+    if mode == 'none':
+        return None
+    fams = [(e[3].get('family') or e[3].get('order') or e[0]) for e in entries]
+    counts: dict[str, int] = {}
+    for fam in fams:
+        counts[fam] = counts.get(fam, 0) + 1
+    if mode == 'inv_sqrt_family':
+        return np.array([1.0 / math.sqrt(counts[f]) for f in fams], dtype=np.float64)
+    if mode == 'inv_family':
+        return np.array([1.0 / counts[f] for f in fams], dtype=np.float64)
+    raise ValueError(f'unknown weighting mode: {mode}')
+
+
+def compute_distance_matrix(
+    entries: list[tuple[str, int, Path, dict]],
+    workers: int = 1,
+) -> tuple[np.ndarray, list[float]]:
+    """Compute the combined pairwise distance matrix (coding-hexamer JSD +
+    0.5 * upstream motif PWM RMS + 0.5 * start-codon JSD) and per-entry GC."""
     sigs = [parse_model_signature(e[2]) for e in entries]
     hex_m = np.stack([s[0] for s in sigs])
     motif_m = np.stack([s[1] for s in sigs])  # [N, 120]
     st_m = np.stack([s[2] for s in sigs])     # [N, 3]
     gcs = [s[3] for s in sigs]
 
-    d_hex = jsd_matrix(hex_m)
+    d_hex = jsd_matrix(hex_m, workers=workers)
     # Pairwise RMS Euclidean distance on the 30x4 upstream log-odds PWM.
     sq = np.sum(motif_m * motif_m, axis=1)
     d2 = np.maximum(0.0, sq[:, None] + sq[None, :] - 2.0 * (motif_m @ motif_m.T))
     d_motif = np.sqrt(d2 / motif_m.shape[1])
-    d_st = jsd_matrix(st_m)
+    d_st = jsd_matrix(st_m, workers=workers)
     # Balanced coding hexamers (p50 ~0.14) + GC-orthogonal motif PWM (0.5 * p50 ~0.19) + starts.
-    dist = d_hex + 0.5 * d_motif + 0.5 * d_st
+    return d_hex + 0.5 * d_motif + 0.5 * d_st, gcs
 
-    medoids, assign = k_medoids(dist, k)
+
+def cluster_table(
+    entries: list[tuple[str, int, Path, dict]],
+    k: int,
+    prefix: str,
+    weighting: str = 'none',
+    workers: int = 1,
+    dist_and_gcs: tuple[np.ndarray, list[float]] | None = None,
+) -> list[tuple[str, list[Path]]]:
+    if not entries:
+        return []
+    dist, gcs = dist_and_gcs if dist_and_gcs is not None else compute_distance_matrix(entries, workers=workers)
+
+    weights = compute_family_weights(entries, weighting)
+    medoids, assign = k_medoids(dist, k, weights=weights)
     clusters = []
     # Sort clusters by medoid GC (tie-broken by genome_id) for deterministic output.
     order = sorted(range(len(medoids)), key=lambda c: (gcs[medoids[c]], entries[medoids[c]][0]))
@@ -284,10 +390,16 @@ def main(argv=None) -> int:
     p.add_argument('--k-arch', type=int, default=10, help='number of Archaeal table-11 clusters')
     p.add_argument('--k4', type=int, default=3, help='number of table-4 (TGA=Trp) clusters')
     p.add_argument('--k25', type=int, default=3, help='number of table-25 (TGA=Gly) clusters')
-    p.add_argument('--n-bact', type=int, default=900)
-    p.add_argument('--n-arch', type=int, default=170)
-    p.add_argument('--n-t4', type=int, default=30)
-    p.add_argument('--n-t25', type=int, default=30)
+    p.add_argument('--n-bact', type=int, default=900, help='max Bacterial clades (0 = all)')
+    p.add_argument('--n-arch', type=int, default=170, help='max Archaeal clades (0 = all)')
+    p.add_argument('--n-t4', type=int, default=30, help='max table-4 clades (0 = all)')
+    p.add_argument('--n-t25', type=int, default=30, help='max table-25 clades (0 = all)')
+    p.add_argument('--hq-tier', choices=('strict', 'mimag'), default='strict',
+                   help='HQ filter: strict (comp>=95, cont<2, <=100 ctgs) or mimag (comp>=90, cont<5, gunc)')
+    p.add_argument('--include-no-genus', action='store_true',
+                   help='include HQ genomes without a GTDB genus label via lowest-rank fallback clade')
+    p.add_argument('--weighting', choices=('none', 'inv_sqrt_family', 'inv_family'), default='none',
+                   help='per-genome PAM weighting across families')
     p.add_argument('--model', default='coding-start-context-mix-length-beta-seed-overlap-gen-stopfree')
     p.add_argument('--models-dir', default=str(paths.GENERATED_DIR / 'bank_models'))
     p.add_argument('--binary', default=str(paths.STARTLE_BIN))
@@ -295,12 +407,14 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
 
     t0 = time.monotonic()
-    rows = select_hq_genera(a.n_bact, a.n_arch, a.n_t4, a.n_t25)
+    rows = select_hq_genera(a.n_bact, a.n_arch, a.n_t4, a.n_t25,
+                            hq_tier=a.hq_tier, include_no_genus=a.include_no_genus)
     nb = sum(r['cluster_group'] == 'b11' for r in rows)
     na = sum(r['cluster_group'] == 'a11' for r in rows)
     n4 = sum(r['cluster_group'] == 't4' for r in rows)
     n25 = sum(r['cluster_group'] == 't25' for r in rows)
-    print(f'Selected {len(rows)} HQ genomes (b11: {nb}; a11: {na}; t4: {n4}; t25: {n25}; 0 benchmark families)', flush=True)
+    print(f'Selected {len(rows)} HQ genomes (tier={a.hq_tier} no_genus={a.include_no_genus} '
+          f'b11={nb} a11={na} t4={n4} t25={n25}; 0 benchmark families)', flush=True)
 
     models_dir = Path(a.models_dir)
     models_dir.mkdir(parents=True, exist_ok=True)
@@ -312,10 +426,10 @@ def main(argv=None) -> int:
     a11 = [e for e in trained if e[3]['cluster_group'] == 'a11']
     t4 = [e for e in trained if e[3]['cluster_group'] == 't4']
     t25 = [e for e in trained if e[3]['cluster_group'] == 't25']
-    clusters = (cluster_table(b11, a.k_bact, 'b11')
-                + cluster_table(a11, a.k_arch, 'a11')
-                + cluster_table(t4, a.k4, 't4')
-                + cluster_table(t25, a.k25, 't25'))
+    clusters = (cluster_table(b11, a.k_bact, 'b11', weighting=a.weighting, workers=a.workers)
+                + cluster_table(a11, a.k_arch, 'a11', weighting=a.weighting, workers=a.workers)
+                + cluster_table(t4, a.k4, 't4', weighting='none', workers=a.workers)
+                + cluster_table(t25, a.k25, 't25', weighting='none', workers=a.workers))
 
     out_path = Path(a.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -325,7 +439,8 @@ def main(argv=None) -> int:
         for name, mpaths in clusters:
             for mp in mpaths:
                 f.write(f'{name}\t{mp}\n')
-    bank_comment = (f"spire-hq-holdout b11={nb}->{a.k_bact} a11={na}->{a.k_arch} "
+    bank_comment = (f"spire-hq-holdout tier={a.hq_tier} no_genus={a.include_no_genus} "
+                    f"weight={a.weighting} b11={nb}->{a.k_bact} a11={na}->{a.k_arch} "
                     f"t4={n4}->{a.k4} t25={n25}->{a.k25} model={a.model}")
     subprocess.run([a.binary, 'bank', 'build', '-o', str(out_path),
                     '--spec', str(spec_path), '--comment', bank_comment], check=True)

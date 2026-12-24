@@ -36,6 +36,31 @@ def test_k_medoids_recovers_clusters():
     assert set(medoids) == {1, 4}
 
 
+def test_k_medoids_weighted():
+    # Three separated points on a line; heavy weight on point 2 should pull the
+    # single medoid to 2 whereas uniform weights pick the middle point 1.
+    pts = np.array([[0.0], [1.0], [2.0]])
+    dist = np.abs(pts - pts.T)
+    m_unw, _ = bank.k_medoids(dist, 1)
+    assert m_unw == [1]
+    m_w, _ = bank.k_medoids(dist, 1, weights=np.array([1.0, 1.0, 5.0]))
+    assert m_w == [2]
+
+
+def test_jsd_matrix_blocked_matches_small_block():
+    rng = np.random.default_rng(0)
+    p = rng.dirichlet(np.ones(16), size=25)
+    assert np.allclose(bank.jsd_matrix(p, block=4), bank.jsd_matrix(p, block=100), atol=1e-13)
+
+
+def test_jsd_matrix_parallel_identical():
+    rng = np.random.default_rng(1)
+    p = rng.dirichlet(np.ones(8), size=300)
+    d1 = bank.jsd_matrix(p, block=32, workers=1)
+    d4 = bank.jsd_matrix(p, block=32, workers=4)
+    assert np.array_equal(d1, d4)
+
+
 def test_parse_model_signature(tmp_path):
     # Minimal startle-model v1 with known coding hexamers, bg_bases, starts, context.
     hex_lines = [' '.join(['1.0'] * 16) for _ in range(256)]
