@@ -1,6 +1,6 @@
 """Unit tests for bench/bank_hpc.py: proGenomes4 + SPIRE union selection,
 GTDB taxonomy parsing, contiguity/isolate preference, holdout toggle, sharding,
-and distance-matrix caching."""
+required Codetta verification (>= 100 TGA columns), and distance-matrix caching."""
 
 from pathlib import Path
 
@@ -77,11 +77,11 @@ def test_select_union_prefers_progenomes4_and_contiguity_and_keeps_recoded_speci
     assert 'sp_genB_contig' in ids and 'sp_genB_frag' not in ids
     # No-genus fallback collapses FamU to 1 best rep.
     assert 'sp_nogen_1' in ids and 'sp_nogen_2' not in ids
-    # Both species of recoded genus MycoX are kept!
+    # Both species of recoded genus MycoX are kept as recoded candidates.
     assert 'pg_t4_sp1' in ids and 'sp_t4_sp2' in ids
-    # Patescibacteria Absconditabacterales is classified as t25 and kept at comp=88 >= 85.
+    # Patescibacteria Absconditabacterales kept as recoded candidate at comp=88 >= 85.
     assert 'sp_t25_sp1' in ids
-    assert prod.filter(pl.col('genome_id') == 'sp_t25_sp1')['stratum_hint'].item() == 't25'
+    assert prod.filter(pl.col('genome_id') == 'sp_t25_sp1')['stratum_hint'].item() == 'recoded_cand'
     # Archaea kept as a11; GUNC-fail chimera dropped.
     assert prod.filter(pl.col('genome_id') == 'sp_arch')['stratum_hint'].item() == 'a11'
     assert 'sp_chimera' not in ids
@@ -108,6 +108,75 @@ def test_gunc_pass_float_and_null_handling(tmp_path):
     df = bank_hpc._normalize_metadata(p, 'spire', '/sp/{genome_id}.fa.gz')
     sel = bank_hpc.select_union_clades([df])
     assert sel['genome_id'].to_list() == ['g_pass']
+
+
+def test_group_trained_models_requires_codetta_and_enforces_min_tga(tmp_path):
+    models_dir = tmp_path / 'models'
+    codetta_dir = tmp_path / 'codetta'
+    models_dir.mkdir()
+    codetta_dir.mkdir()
+
+    # Models: startle called table 11 for b_std & a_std; table 4 for 6 genomes.
+    for gid, tbl in [
+        ('b_std', 11), ('a_std', 11),
+        ('ok_t4', 4), ('ok_t25', 4), ('weak_t4', 4), ('other_code', 4),
+        ('fp_t11_sp1', 4), ('fp_t11_sp2', 4),
+    ]:
+        (models_dir / f'{gid}.model').write_text(f'startle-model v1\ntable {tbl}\n')
+    # Re-trained .t11.model files for the two genomes Codetta reverted to table 11.
+    for gid in ('fp_t11_sp1', 'fp_t11_sp2'):
+        (models_dir / f'{gid}.t11.model').write_text('startle-model v1\ntable 11\n')
+
+    rows = [
+        {'genome_id': 'b_std', 'source': 'spire', 'domain': 'Bacteria', 'genus_clade_key': 'GenStd',
+         'completeness': 95.0, 'contamination': 0.5, 'n_contigs': 20},
+        {'genome_id': 'a_std', 'source': 'spire', 'domain': 'Archaea', 'genus_clade_key': 'ArchStd',
+         'completeness': 95.0, 'contamination': 0.5, 'n_contigs': 20},
+        {'genome_id': 'ok_t4', 'source': 'spire', 'domain': 'Bacteria', 'genus_clade_key': 'Myco',
+         'completeness': 92.0, 'contamination': 0.5, 'n_contigs': 15},
+        {'genome_id': 'ok_t25', 'source': 'spire', 'domain': 'Bacteria', 'genus_clade_key': 'Abs',
+         'completeness': 90.0, 'contamination': 0.5, 'n_contigs': 25},
+        {'genome_id': 'weak_t4', 'source': 'spire', 'domain': 'Bacteria', 'genus_clade_key': 'WeakG',
+         'completeness': 91.0, 'contamination': 1.5, 'n_contigs': 40},
+        {'genome_id': 'other_code', 'source': 'spire', 'domain': 'Bacteria', 'genus_clade_key': 'ExoticG',
+         'completeness': 91.0, 'contamination': 0.5, 'n_contigs': 20},
+        {'genome_id': 'fp_t11_sp1', 'source': 'spire', 'domain': 'Bacteria', 'genus_clade_key': 'UBA3375',
+         'completeness': 94.0, 'contamination': 0.5, 'n_contigs': 50},
+        {'genome_id': 'fp_t11_sp2', 'source': 'progenomes4', 'domain': 'Bacteria', 'genus_clade_key': 'UBA3375',
+         'completeness': 93.0, 'contamination': 0.2, 'n_contigs': 5},
+    ]
+
+    # Fails fast when Codetta verification is missing for startle-table-4 genomes.
+    with pytest.raises(ValueError, match='lack required Codetta verification'):
+        bank_hpc.group_trained_models(rows, models_dir, codetta_dir)
+
+    # Provide summary.tsv covering all 6 startle-table-4 genomes (startle-t11
+    # genomes b_std and a_std do NOT need Codetta!).
+    pl.DataFrame({
+        'genome_id': ['ok_t4', 'ok_t25', 'weak_t4', 'other_code', 'fp_t11_sp1', 'fp_t11_sp2'],
+        'codetta_table': [4, 25, 4, None, 11, 11],
+        'tga': ['W', 'G', 'W', 'C', '?', '?'],
+        'tga_n_aligned': [250, 180, 75, 140, 2, 0],
+        'tga_n_used': [210, 140, 62, 120, 0, 0],
+        'other_reassigned': ['', '', '', '', '', ''],
+    }).write_csv(codetta_dir / 'summary.tsv', separator='\t')
+
+    by_grp, stats = bank_hpc.group_trained_models(rows, models_dir, codetta_dir, min_tga_used=100)
+    assert stats['startle_t11'] == 2
+    assert stats['startle_t4'] == 6
+    assert stats['codetta_confirmed_t4'] == 1
+    assert stats['codetta_confirmed_t25'] == 1
+    assert stats['codetta_reverted_t11'] == 2
+    assert stats['excluded_weak_codetta'] == 1
+    assert stats['excluded_other_code'] == 1
+
+    # b11 has b_std + 1 deduplicated rep for UBA3375 (progenomes4 isolate wins, using .t11.model!).
+    assert [e[0] for e in by_grp['b11']] == ['b_std', 'fp_t11_sp2']
+    fp_entry = [e for e in by_grp['b11'] if e[0] == 'fp_t11_sp2'][0]
+    assert fp_entry[1] == 11 and fp_entry[2].name == 'fp_t11_sp2.t11.model'
+    assert [e[0] for e in by_grp['a11']] == ['a_std']
+    assert [e[0] for e in by_grp['t4']] == ['ok_t4']
+    assert [e[0] for e in by_grp['t25']] == ['ok_t25']
 
 
 def test_sharding_partitions_cleanly():

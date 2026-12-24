@@ -1,31 +1,46 @@
 """Production / HPC metagenomic model-bank builder for the proGenomes4 + SPIRE union.
 
-Three resumable stages (sharing all clustering primitives with `bench.bank`):
+Four reproducible, resumable stages (sharing clustering primitives with `bench.bank`):
 
 1. ``select``:
-   Reads SPIRE v1 HQ metadata and/or proGenomes4 metadata (+ optional Codetta
-   genetic-code calls), filters to HQ genomes (`completeness >= 90`,
-   `contamination < 5`, `gunc_pass`), and selects one representative per GTDB
-   genus (plus lowest-rank fallback clades for `genus == null` unless
-   `--named-genera-only`), keeping species-level resolution for recoded
-   lineages (tables 4 & 25). Within each clade, prefers proGenomes4 isolates
-   over SPIRE MAGs, then assemblies with `n_contigs <= 200`, then highest
-   `completeness - 5 * contamination`, then fewest contigs. Writes a
-   deterministic manifest TSV.
+   Reads SPIRE v1 HQ metadata and/or proGenomes4 metadata, filters to HQ genomes
+   (`completeness >= 90`, `contamination < 5`, `gunc_pass`), and selects one
+   representative per GTDB genus (plus lowest-rank fallback clades for
+   `genus == null` unless `--named-genera-only`), keeping species-level
+   resolution for candidate recoded lineages (metadata table 4/25 or curated
+   recoded orders) so no recoded species are collapsed before training. Within
+   each clade, prefers proGenomes4 isolates over SPIRE MAGs, then assemblies
+   with `n_contigs <= 200`, then highest `completeness - 5 * contamination`,
+   then fewest contigs. Writes a deterministic manifest TSV.
 
 2. ``train``:
    Trains one `startle` `.model` file per manifest genome into `--models-dir`
-   (skips existing models for clean resume; supports `--shard I/N` for SLURM
-   array jobs). Uses `-g 11,4` whenever a genome's translation table is not
-   pinned by Codetta.
+   using `startle`'s built-in `-g 11,4` translation-table auto-detection (skips
+   existing models for clean resume; supports `--shard I/N` for SLURM array
+   jobs).
 
-3. ``cluster``:
-   Reads the trained models (using each model's actual fitted `table`), splits
-   into four biological strata (`b11`, `a11`, `t4`, `t25`), computes pairwise
-   JSD + upstream-motif + start-codon distance matrices (parallelized and
-   optionally cached in `--dist-cache` for instant `k` / weighting sweeps),
-   runs deterministic weighted PAM (`k_medoids`), and pools clusters via
-   `startle bank build`.
+3. ``codetta`` *(required)*:
+   Finds every manifest genome where `startle -g 11,4` fitted `table 4` and
+   runs pinned Codetta (`bench.codetta` / `bench.codetta_run`, `seed=0`) on
+   each one (resumable per genome under `--codetta-dir`; supports `--shard I/N`).
+   When Codetta assigns `table 11` (standard stop, i.e. a `startle` false
+   positive), re-trains that genome with `-g 11` into `<models-dir>/<id>.t11.model`.
+   Table 4 (`TGA=W`) and Table 25 (`TGA=G`) assignments require at least
+   `--min-tga-used` (default `100`) aligned TGA columns so small amounts of
+   contamination cannot produce weak false positives.
+
+4. ``cluster``:
+   Always uses `table 11` when `startle -g 11,4` chose `table 11`; for every
+   genome where `startle` chose `table 4`, requires a Codetta verification
+   result from `--codetta-dir`:
+   - Codetta `4` with `tga_n_used >= 100`  -> `t4` (species resolution)
+   - Codetta `25` with `tga_n_used >= 100` -> `t25` (species resolution)
+   - Codetta `11`                          -> re-trained `.t11.model` in `b11`/`a11`
+   - Codetta weak (`tga_n_used < 100`) or other code -> excluded
+   Deduplicates `b11`/`a11` to 1 best rep per `genus_clade_key`, computes
+   pairwise distance matrices (parallelized and optionally cached in
+   `--dist-cache`), runs deterministic weighted PAM (`k_medoids`), and pools
+   clusters via `startle bank build`.
 
 Example HPC workflow::
 
@@ -37,15 +52,22 @@ Example HPC workflow::
         --progenomes-fasta-template '/data/progenomes4/fna/{genome_id}.fna.gz' \\
         --out work/selected_union.tsv
 
-    # 2. Train models (single node or SLURM array --shard $SLURM_ARRAY_TASK_ID/16)
+    # 2. Train models with startle -g 11,4 (single node or SLURM --shard I/N)
     python -m bench.bank_hpc train \\
         --manifest work/selected_union.tsv \\
         --models-dir work/models --workers 64
 
-    # 3. Cluster & build banks (reuse --dist-cache to sweep k and weighting)
+    # 3. Required Codetta verification on all startle-detected table-4 genomes
+    python -m bench.bank_hpc codetta \\
+        --manifest work/selected_union.tsv \\
+        --models-dir work/models --codetta-dir work/codetta \\
+        --workers 16 --codetta-jobs 4
+
+    # 4. Cluster & build banks (reuse --dist-cache to sweep k and weighting)
     python -m bench.bank_hpc cluster \\
         --manifest work/selected_union.tsv \\
-        --models-dir work/models --dist-cache work/dist \\
+        --models-dir work/models --codetta-dir work/codetta \\
+        --dist-cache work/dist \\
         --k-bact 68 --k-arch 20 --k4 6 --k25 6 \\
         --weighting inv_sqrt_family --workers 64 \\
         --out work/startle_v1_k100.bank.gz
@@ -65,13 +87,14 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from . import bank, paths
+from . import bank, codetta as codetta_mod, paths
 
-# Curated GTDB taxa known to use table 25 (TGA = Gly) vs table 4 (TGA = Trp);
-# matches data/spire_lineages.tsv and is used when Codetta calls are absent.
-T25_ORDERS = frozenset({'Absconditabacterales', 'BD1-5'})
-T25_PHYLA = frozenset({'Patescibacteria'})
-T4_ORDERS = frozenset({'Mycoplasmatales', 'Entomoplasmatales'})
+# Curated GTDB recoded orders (matching data/spire_lineages.tsv), used ONLY in
+# `select` so candidate recoded lineages stay at species resolution until
+# `train` (`startle -g 11,4`) and `codetta` verify them from sequence evidence.
+RECODED_HINT_ORDERS = frozenset({'Absconditabacterales', 'BD1-5', 'Mycoplasmatales', 'Entomoplasmatales'})
+
+DEFAULT_MIN_TGA_USED = 100
 
 RANK_PREFIX_RE = re.compile(r'^[dpcofgs]__')
 
@@ -79,7 +102,7 @@ MANIFEST_COLUMNS = [
     'genome_id', 'source', 'fasta_path', 'species_cluster',
     'domain', 'phylum', 'class', 'order', 'family', 'genus', 'species',
     'completeness', 'contamination', 'n_contigs', 'gunc_pass',
-    'table_hint', 'codetta_table', 'clade_key', 'stratum_hint',
+    'table_hint', 'clade_key', 'genus_clade_key', 'stratum_hint',
 ]
 
 
@@ -198,28 +221,8 @@ def _normalize_metadata(
     return out.filter(pl.col('completeness').is_not_null() & pl.col('contamination').is_not_null())
 
 
-def classify_recoded_stratum(
-    table: int,
-    domain: str | None,
-    phylum: str | None,
-    order: str | None,
-    codetta_table: int | None,
-) -> str:
-    """Assign a genome to one of the four clustering strata: b11, a11, t4, t25."""
-    if table == 4:
-        if codetta_table == 25:
-            return 't25'
-        if codetta_table == 4:
-            return 't4'
-        if (order in T25_ORDERS) or (phylum in T25_PHYLA):
-            return 't25'
-        return 't4'
-    return 'a11' if domain == 'Archaea' else 'b11'
-
-
 def select_union_clades(
     frames: list[pl.DataFrame],
-    codetta: pl.DataFrame | None = None,
     min_completeness: float = 90.0,
     max_contamination: float = 5.0,
     recoded_min_completeness: float = 85.0,
@@ -229,23 +232,10 @@ def select_union_clades(
 ) -> pl.DataFrame:
     """Combine proGenomes4 and SPIRE HQ metadata and select 1 representative per
     clade (genus + optional no-genus fallback for table 11; species cluster for
-    recoded table 4 / 25 lineages)."""
+    candidate recoded lineages, later decided by `startle -g 11,4` + Codetta)."""
     if not frames:
         raise ValueError('at least one metadata source is required')
     df = pl.concat(frames, how='vertical_relaxed')
-
-    if codetta is not None and codetta.height > 0:
-        cod = codetta.select(
-            pl.col('genome_id').cast(pl.String),
-            pl.col('codetta_table').cast(pl.Int64),
-            pl.col('tga_n_used').cast(pl.Int64) if 'tga_n_used' in codetta.columns else pl.lit(999, dtype=pl.Int64).alias('tga_n_used'),
-        ).unique('genome_id', keep='first')
-        df = df.join(cod, on='genome_id', how='left')
-    else:
-        df = df.with_columns(
-            pl.lit(None, dtype=pl.Int64).alias('codetta_table'),
-            pl.lit(None, dtype=pl.Int64).alias('tga_n_used'),
-        )
 
     # Filter out chimeric/low-quality genomes.
     df = df.filter(pl.col('gunc_pass') == True)  # noqa: E712
@@ -257,20 +247,12 @@ def select_union_clades(
     if not include_no_genus:
         df = df.filter(pl.col('genus').is_not_null())
 
-    # Identify likely recoded candidates so they can be kept at species resolution
-    # (and with slightly relaxed completeness threshold).
+    # Keep candidate recoded lineages at species resolution (with slightly
+    # relaxed completeness) so none are collapsed before `startle -g 11,4` +
+    # Codetta verify them from sequence evidence.
     is_recoded = (
-        (
-            pl.col('codetta_table').is_in([4, 25]).fill_null(False)
-            & (pl.col('tga_n_used').fill_null(0) >= 100)
-        )
-        | (
-            pl.col('codetta_table').is_null()
-            & (
-                pl.col('table_hint').is_in([4, 25]).fill_null(False)
-                | pl.col('order').is_in(T25_ORDERS | T4_ORDERS).fill_null(False)
-            )
-        )
+        pl.col('table_hint').is_in([4, 25]).fill_null(False)
+        | pl.col('order').is_in(RECODED_HINT_ORDERS).fill_null(False)
     ).fill_null(False)
     df = df.with_columns(
         _is_recoded=is_recoded,
@@ -289,25 +271,22 @@ def select_union_clades(
     # Keep only Bacteria and Archaea (drop unplaced/viral if any).
     df = df.filter(pl.col('domain').is_in(['Bacteria', 'Archaea']))
 
-    # Assign preliminary stratum and deduplication key:
-    # - Recoded (t4/t25): deduplicate at species_cluster level.
-    # - Table 11 (b11/a11): deduplicate at genus level (+ family -> order -> species_cluster fallback).
     stratum_expr = (
-        pl.when(pl.col('_is_recoded') & (
-            (pl.col('codetta_table') == 25)
-            | (pl.col('codetta_table').is_null() & (pl.col('order').is_in(T25_ORDERS) | pl.col('phylum').is_in(T25_PHYLA)))
-        )).then(pl.lit('t25'))
-        .when(pl.col('_is_recoded')).then(pl.lit('t4'))
+        pl.when(pl.col('_is_recoded')).then(pl.lit('recoded_cand'))
         .when(pl.col('domain') == 'Archaea').then(pl.lit('a11'))
         .otherwise(pl.lit('b11'))
     )
+    genus_clade_expr = pl.coalesce([
+        pl.col('genus'), pl.col('family'), pl.col('order'), pl.col('species_cluster'), pl.col('genome_id'),
+    ])
     clade_expr = (
         pl.when(pl.col('_is_recoded'))
         .then(pl.coalesce([pl.col('species_cluster'), pl.col('species'), pl.col('genome_id')]))
-        .otherwise(pl.coalesce([pl.col('genus'), pl.col('family'), pl.col('order'), pl.col('species_cluster'), pl.col('genome_id')]))
+        .otherwise(genus_clade_expr)
     )
     df = df.with_columns(
         stratum_hint=stratum_expr,
+        genus_clade_key=genus_clade_expr,
         clade_key=clade_expr,
     )
 
@@ -344,9 +323,15 @@ def shard_rows(rows: list[dict], shard_idx: int, shard_total: int) -> list[dict]
     return [r for i, r in enumerate(rows) if i % shard_total == shard_idx]
 
 
-def model_path_for(models_dir: Path, genome_id: str) -> Path:
+def model_path_for(models_dir: Path, genome_id: str, forced_t11: bool = False) -> Path:
     safe_id = genome_id.replace('/', '_')
-    return models_dir / f'{safe_id}.model'
+    suffix = '.t11.model' if forced_t11 else '.model'
+    return models_dir / f'{safe_id}{suffix}'
+
+
+def codetta_path_for(codetta_dir: Path, genome_id: str) -> Path:
+    safe_id = genome_id.replace('/', '_')
+    return codetta_dir / f'{safe_id}.codetta'
 
 
 def read_model_table(model_path: Path) -> int:
@@ -359,42 +344,235 @@ def read_model_table(model_path: Path) -> int:
     raise ValueError(f'{model_path}: missing table header')
 
 
-def _train_manifest_one(args: tuple[dict, str, str, Path, bool]) -> tuple[str, Path, bool]:
-    row, binary, model_name, models_dir, auto_table = args
-    gid = row['genome_id']
-    mpath = model_path_for(models_dir, gid)
-    if mpath.exists() and mpath.stat().st_size > 0:
-        return gid, mpath, False
-
-    fa = Path(row['fasta_path'])
-    if not fa.exists():
-        raise FileNotFoundError(f'{gid}: FASTA not found at {fa}')
-
-    cod = row.get('codetta_table')
-    if cod in (4, 25):
-        tbl_arg = '4'
-    elif cod == 11:
-        tbl_arg = '11'
-    elif auto_table:
-        tbl_arg = '11,4'
-    else:
-        hint = row.get('table_hint')
-        tbl_arg = '4' if hint in (4, 25) else '11'
-
-    comment = (
-        f"genome={gid} source={row.get('source') or 'unk'} "
+def _model_comment(row: dict) -> str:
+    return (
+        f"genome={row['genome_id']} source={row.get('source') or 'unk'} "
         f"domain={row.get('domain') or 'unk'} phylum={row.get('phylum') or 'unk'} "
         f"family={row.get('family') or 'unk'} genus={row.get('genus') or 'unk'}"
     )
+
+
+def _run_startle_train(row: dict, binary: str, model_name: str, mpath: Path, table_arg: str) -> bool:
+    if mpath.exists() and mpath.stat().st_size > 0:
+        return False
+    fa = Path(row['fasta_path'])
+    if not fa.exists():
+        raise FileNotFoundError(f"{row['genome_id']}: FASTA not found at {fa}")
     tmp = mpath.with_suffix('.model.tmp')
     subprocess.run(
-        [binary, 'predict', '-i', str(fa), '-g', tbl_arg,
+        [binary, 'predict', '-i', str(fa), '-g', table_arg,
          '--model', model_name, '--save-model', str(tmp),
-         '--model-comment', comment],
+         '--model-comment', _model_comment(row)],
         check=True, capture_output=True,
     )
     tmp.replace(mpath)
-    return gid, mpath, True
+    return True
+
+
+def _train_manifest_one(args: tuple[dict, str, str, Path]) -> tuple[str, Path, bool]:
+    row, binary, model_name, models_dir = args
+    gid = row['genome_id']
+    mpath = model_path_for(models_dir, gid, forced_t11=False)
+    did = _run_startle_train(row, binary, model_name, mpath, '11,4')
+    return gid, mpath, did
+
+
+def _codetta_verify_one(
+    args: tuple[dict, Path, Path, Path, str, str, int],
+) -> dict:
+    row, models_dir, codetta_dir, resources, binary, model_name, codetta_jobs = args
+    gid = row['genome_id']
+    out = codetta_path_for(codetta_dir, gid)
+    ran = False
+    if not (out.exists() and out.stat().st_size > 0):
+        fa = Path(row['fasta_path'])
+        if not fa.exists():
+            raise FileNotFoundError(f'{gid}: FASTA not found at {fa}')
+        workdir = codetta_dir / 'work' / gid.replace('/', '_')
+        log = out.with_suffix('.log')
+        with open(log, 'w') as lf:
+            p = subprocess.run(
+                codetta_mod._argv(
+                    '--resources', str(resources),
+                    '--seed', str(codetta_mod.SEED),
+                    '--jobs', str(codetta_jobs),
+                    str(fa), str(out), str(workdir),
+                ),
+                stdout=lf, stderr=subprocess.STDOUT,
+            )
+        if p.returncode != 0:
+            raise RuntimeError(f'Codetta failed on {gid} (exit {p.returncode}); see {log}')
+        ran = True
+
+    parsed = codetta_mod.parse(out)
+    retrained_t11 = False
+    if parsed['codetta_table'] == 11:
+        t11_path = model_path_for(models_dir, gid, forced_t11=True)
+        retrained_t11 = _run_startle_train(row, binary, model_name, t11_path, '11')
+
+    return {
+        'genome_id': gid,
+        'codetta_table': parsed['codetta_table'],
+        'tga': parsed['tga'],
+        'tga_n_aligned': parsed['tga_n_aligned'],
+        'tga_n_used': parsed['tga_n_used'],
+        'other_reassigned': parsed['other_reassigned'],
+        'ran': ran,
+        'retrained_t11': retrained_t11,
+    }
+
+
+def _rank_key_for_dedup(row: dict, preferred_max_contigs: int = 200) -> tuple:
+    src_rank = 0 if row.get('source') == 'progenomes4' else 1
+    n_ctgs = row.get('n_contigs')
+    n_ctgs_i = int(n_ctgs) if n_ctgs is not None else 999999
+    ctg_tier = 0 if n_ctgs_i <= preferred_max_contigs else 1
+    comp = float(row.get('completeness') or 0.0)
+    cont = float(row.get('contamination') or 0.0)
+    qscore = comp - 5.0 * cont
+    return (src_rank, ctg_tier, -qscore, n_ctgs_i, str(row.get('genome_id') or ''))
+
+
+def load_codetta_verifications(codetta_dir: Path, genome_ids: list[str]) -> tuple[dict[str, dict], list[str]]:
+    """Load Codetta assignments for `genome_ids` from `codetta_dir` (either
+    per-genome `.codetta` inference files or `summary.tsv`). Returns
+    `(results_by_id, missing_ids)`."""
+    summary_path = codetta_dir / 'summary.tsv'
+    from_summary: dict[str, dict] = {}
+    if summary_path.exists():
+        sdf = pl.read_csv(summary_path, separator='\t', infer_schema_length=20000, null_values=[''])
+        for r in sdf.to_dicts():
+            from_summary[str(r['genome_id'])] = r
+
+    results: dict[str, dict] = {}
+    missing: list[str] = []
+    for gid in genome_ids:
+        cpath = codetta_path_for(codetta_dir, gid)
+        if cpath.exists() and cpath.stat().st_size > 0:
+            results[gid] = codetta_mod.parse(cpath)
+        elif gid in from_summary:
+            results[gid] = from_summary[gid]
+        else:
+            missing.append(gid)
+    return results, missing
+
+
+def group_trained_models(
+    rows: list[dict],
+    models_dir: Path,
+    codetta_dir: Path,
+    min_tga_used: int = DEFAULT_MIN_TGA_USED,
+    preferred_max_contigs: int = 200,
+    allow_missing: bool = False,
+) -> tuple[dict[str, list[tuple[str, int, Path, dict]]], dict[str, int]]:
+    """Assign each trained model to `(b11, a11, t4, t25)`:
+
+    - If `startle -g 11,4` fitted `table 11`: always routed to `b11`/`a11`.
+    - If `startle -g 11,4` fitted `table 4`: requires Codetta verification in
+      `codetta_dir`:
+      * `codetta_table == 4` and `tga_n_used >= min_tga_used` -> `t4`
+      * `codetta_table == 25` and `tga_n_used >= min_tga_used` -> `t25`
+      * `codetta_table == 11` -> re-trained `.t11.model` in `b11`/`a11`
+      * `codetta_table in (4, 25)` with `tga_n_used < min_tga_used` -> excluded
+        (prevents weak contamination false positives)
+      * `codetta_table is None` (exotic reassignment) -> excluded
+
+    Table-11 models (`b11`/`a11`) are deduplicated to 1 best representative per
+    `genus_clade_key`; verified `t4`/`t25` models stay at species resolution.
+    """
+    raw_t11: dict[tuple[str, str], list[tuple[str, int, Path, dict]]] = {}
+    by_grp: dict[str, list[tuple[str, int, Path, dict]]] = {'b11': [], 'a11': [], 't4': [], 't25': []}
+    stats = {
+        'missing_models': 0,
+        'startle_t11': 0,
+        'startle_t4': 0,
+        'codetta_confirmed_t4': 0,
+        'codetta_confirmed_t25': 0,
+        'codetta_reverted_t11': 0,
+        'excluded_weak_codetta': 0,
+        'excluded_other_code': 0,
+        'missing_codetta': 0,
+        'missing_retrained_t11': 0,
+    }
+
+    startle_t4_rows: list[tuple[dict, Path]] = []
+    for row in rows:
+        gid = row['genome_id']
+        mpath = model_path_for(models_dir, gid, forced_t11=False)
+        if not mpath.exists():
+            stats['missing_models'] += 1
+            continue
+        tbl = read_model_table(mpath)
+        if tbl == 11:
+            stats['startle_t11'] += 1
+            grp = 'a11' if row.get('domain') == 'Archaea' else 'b11'
+            gkey = str(row.get('genus_clade_key') or row.get('genus') or row.get('family') or gid)
+            raw_t11.setdefault((grp, gkey), []).append((gid, 11, mpath, row))
+        else:
+            stats['startle_t4'] += 1
+            startle_t4_rows.append((row, mpath))
+
+    if stats['missing_models'] and not allow_missing:
+        raise ValueError(
+            f"{stats['missing_models']} trained models missing from {models_dir} "
+            "(run `bank_hpc train` first, or pass --allow-missing)"
+        )
+
+    cod_results, cod_missing = load_codetta_verifications(
+        codetta_dir, [r['genome_id'] for r, _ in startle_t4_rows]
+    )
+    stats['missing_codetta'] = len(cod_missing)
+    if cod_missing and not allow_missing:
+        raise ValueError(
+            f'{len(cod_missing)} startle-table-4 genomes lack required Codetta verification in '
+            f'{codetta_dir} (e.g. {cod_missing[:5]}); run `bank_hpc codetta` first'
+        )
+
+    missing_t11_ids: list[str] = []
+    for row, mpath in startle_t4_rows:
+        gid = row['genome_id']
+        cod = cod_results.get(gid)
+        if cod is None:
+            continue
+        ctbl = cod.get('codetta_table')
+        tga_n = int(cod.get('tga_n_used') or 0)
+        if ctbl == 4:
+            if tga_n >= min_tga_used:
+                stats['codetta_confirmed_t4'] += 1
+                by_grp['t4'].append((gid, 4, mpath, row))
+            else:
+                stats['excluded_weak_codetta'] += 1
+        elif ctbl == 25:
+            if tga_n >= min_tga_used:
+                stats['codetta_confirmed_t25'] += 1
+                by_grp['t25'].append((gid, 4, mpath, row))
+            else:
+                stats['excluded_weak_codetta'] += 1
+        elif ctbl == 11:
+            t11_path = model_path_for(models_dir, gid, forced_t11=True)
+            if not t11_path.exists():
+                missing_t11_ids.append(gid)
+                stats['missing_retrained_t11'] += 1
+                continue
+            stats['codetta_reverted_t11'] += 1
+            grp = 'a11' if row.get('domain') == 'Archaea' else 'b11'
+            gkey = str(row.get('genus_clade_key') or row.get('genus') or row.get('family') or gid)
+            raw_t11.setdefault((grp, gkey), []).append((gid, 11, t11_path, row))
+        else:
+            stats['excluded_other_code'] += 1
+
+    if missing_t11_ids and not allow_missing:
+        raise ValueError(
+            f'{len(missing_t11_ids)} Codetta-reverted table-11 genomes lack re-trained .t11.model '
+            f'files in {models_dir} (e.g. {missing_t11_ids[:5]}); re-run `bank_hpc codetta`'
+        )
+
+    for (grp, _), cands in sorted(raw_t11.items()):
+        best = min(cands, key=lambda e: _rank_key_for_dedup(e[3], preferred_max_contigs))
+        by_grp[grp].append(best)
+    for grp in by_grp:
+        by_grp[grp].sort(key=lambda e: e[0])
+    return by_grp, stats
 
 
 def _dist_cache_key(genome_ids: list[str]) -> str:
@@ -432,13 +610,8 @@ def cmd_select(a: argparse.Namespace) -> int:
     if not frames:
         raise SystemExit('error: specify at least one of --spire-meta or --progenomes-meta')
 
-    codetta = pl.read_csv(a.codetta, separator='\t') if a.codetta else None
-    if codetta is not None and 'source' in codetta.columns and a.spire_meta and not a.progenomes_meta:
-        codetta = codetta.filter(pl.col('source') == 'spire')
-
     selected = select_union_clades(
         frames,
-        codetta=codetta,
         min_completeness=a.min_completeness,
         max_contamination=a.max_contamination,
         recoded_min_completeness=a.recoded_min_completeness,
@@ -469,7 +642,7 @@ def cmd_train(a: argparse.Namespace) -> int:
 
     models_dir = Path(a.models_dir)
     models_dir.mkdir(parents=True, exist_ok=True)
-    jobs = [(r, a.binary, a.model, models_dir, not a.no_auto_table) for r in rows]
+    jobs = [(r, a.binary, a.model, models_dir) for r in rows]
     newly = 0
     with concurrent.futures.ProcessPoolExecutor(max_workers=a.workers) as ex:
         for _, _, did_train in ex.map(_train_manifest_one, jobs):
@@ -480,29 +653,93 @@ def cmd_train(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_codetta(a: argparse.Namespace) -> int:
+    t0 = time.monotonic()
+    df = pl.read_csv(a.manifest, separator='\t', infer_schema_length=20000, null_values=[''])
+    models_dir = Path(a.models_dir)
+    codetta_dir = Path(a.codetta_dir)
+    codetta_dir.mkdir(parents=True, exist_ok=True)
+
+    t4_rows: list[dict] = []
+    missing_models = 0
+    for row in df.to_dicts():
+        mpath = model_path_for(models_dir, row['genome_id'], forced_t11=False)
+        if not mpath.exists():
+            missing_models += 1
+            continue
+        if read_model_table(mpath) == 4:
+            t4_rows.append(row)
+    if missing_models and not a.allow_missing:
+        raise SystemExit(f'error: {missing_models} trained models missing from {models_dir}')
+
+    shard_idx, shard_total = parse_shard(a.shard)
+    todo = shard_rows(t4_rows, shard_idx, shard_total)
+    print(f'Found {len(t4_rows):,} startle-table-4 genomes (shard {shard_idx}/{shard_total}: {len(todo):,})',
+          flush=True)
+
+    resources = codetta_mod.ensure_resources(codetta_mod.version()) if todo else Path()
+    jobs = [(r, models_dir, codetta_dir, resources, a.binary, a.model, a.codetta_jobs) for r in todo]
+    results: list[dict] = []
+    if jobs:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=a.workers) as ex:
+            results = list(ex.map(_codetta_verify_one, jobs))
+
+    ran_n = sum(r['ran'] for r in results)
+    retrained_n = sum(r['retrained_t11'] for r in results)
+    print(f'Shard {shard_idx}/{shard_total}: verified {len(results):,} genomes '
+          f'({ran_n:,} newly run, {retrained_n:,} re-trained as t11) in {time.monotonic() - t0:.1f}s',
+          flush=True)
+
+    # Write combined summary.tsv whenever all startle-table-4 genomes have Codetta files.
+    all_res, still_missing = load_codetta_verifications(codetta_dir, [r['genome_id'] for r in t4_rows])
+    if not still_missing:
+        summary_rows = [
+            {
+                'genome_id': gid,
+                'codetta_table': all_res[gid].get('codetta_table'),
+                'tga': all_res[gid].get('tga'),
+                'tga_n_aligned': all_res[gid].get('tga_n_aligned'),
+                'tga_n_used': all_res[gid].get('tga_n_used'),
+                'other_reassigned': all_res[gid].get('other_reassigned'),
+            }
+            for gid in sorted(all_res)
+        ]
+        summary_df = pl.DataFrame(summary_rows) if summary_rows else pl.DataFrame(
+            schema={'genome_id': pl.String, 'codetta_table': pl.Int64, 'tga': pl.String,
+                    'tga_n_aligned': pl.Int64, 'tga_n_used': pl.Int64, 'other_reassigned': pl.String}
+        )
+        summary_path = codetta_dir / 'summary.tsv'
+        summary_df.write_csv(summary_path, separator='\t')
+        print(f'Wrote Codetta summary ({summary_df.height:,} genomes) to {summary_path}', flush=True)
+    return 0
+
+
 def cmd_cluster(a: argparse.Namespace) -> int:
     t0 = time.monotonic()
     df = pl.read_csv(a.manifest, separator='\t', infer_schema_length=20000, null_values=[''])
     models_dir = Path(a.models_dir)
+    codetta_dir = Path(a.codetta_dir)
     dist_cache = Path(a.dist_cache) if a.dist_cache else None
 
-    by_grp: dict[str, list[tuple[str, int, Path, dict]]] = {'b11': [], 'a11': [], 't4': [], 't25': []}
-    missing = 0
-    for row in df.to_dicts():
-        gid = row['genome_id']
-        mpath = model_path_for(models_dir, gid)
-        if not mpath.exists():
-            missing += 1
-            continue
-        tbl = read_model_table(mpath)
-        cod = row.get('codetta_table')
-        grp = classify_recoded_stratum(tbl, row.get('domain'), row.get('phylum'), row.get('order'), cod)
-        by_grp[grp].append((gid, tbl, mpath, row))
+    try:
+        by_grp, stats = group_trained_models(
+            df.to_dicts(),
+            models_dir=models_dir,
+            codetta_dir=codetta_dir,
+            min_tga_used=a.min_tga_used,
+            allow_missing=a.allow_missing,
+        )
+    except ValueError as err:
+        raise SystemExit(f'error: {err}') from err
 
-    if missing and not a.allow_missing:
-        raise SystemExit(f'error: {missing} trained models missing from {models_dir} (pass --allow-missing to proceed)')
-    print(f"Loaded models: b11={len(by_grp['b11']):,} a11={len(by_grp['a11']):,} "
-          f"t4={len(by_grp['t4']):,} t25={len(by_grp['t25']):,} (missing={missing})", flush=True)
+    print(
+        f"Loaded models: b11={len(by_grp['b11']):,} a11={len(by_grp['a11']):,} "
+        f"t4={len(by_grp['t4']):,} t25={len(by_grp['t25']):,} | "
+        f"startle_t4={stats['startle_t4']} -> codetta(t4={stats['codetta_confirmed_t4']}, "
+        f"t25={stats['codetta_confirmed_t25']}, t11={stats['codetta_reverted_t11']}, "
+        f"weak<{a.min_tga_used}={stats['excluded_weak_codetta']}, other={stats['excluded_other_code']})",
+        flush=True,
+    )
 
     clusters: list[tuple[str, list[Path]]] = []
     for grp, k, wt in (
@@ -529,7 +766,7 @@ def cmd_cluster(a: argparse.Namespace) -> int:
                 f.write(f'{name}\t{mp}\n')
 
     comment = (
-        f"union-bank weight={a.weighting} "
+        f"union-bank weight={a.weighting} codetta_min_tga={a.min_tga_used} "
         f"b11={len(by_grp['b11'])}->{a.k_bact} a11={len(by_grp['a11'])}->{a.k_arch} "
         f"t4={len(by_grp['t4'])}->{a.k4} t25={len(by_grp['t25'])}->{a.k25}"
     )
@@ -544,7 +781,7 @@ def cmd_cluster(a: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog='python -m bench.bank_hpc',
-                                description='3-stage HPC model-bank builder for proGenomes4 + SPIRE.')
+                                description='4-stage HPC model-bank builder for proGenomes4 + SPIRE.')
     sub = p.add_subparsers(dest='cmd', required=True)
 
     ps = sub.add_parser('select', help='Select deduplicated HQ clade representatives from metadata')
@@ -552,7 +789,6 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument('--spire-fasta-template', help='Python format template, e.g. /data/spire/{genome_id}.fa.gz')
     ps.add_argument('--progenomes-meta', help='path to proGenomes4 metadata TSV(.gz)')
     ps.add_argument('--progenomes-fasta-template', help='Python format template, e.g. /data/pg4/{genome_id}.fna.gz')
-    ps.add_argument('--codetta', help='optional Codetta TSV (genome_id, codetta_table, tga_n_used)')
     ps.add_argument('--min-completeness', type=float, default=90.0)
     ps.add_argument('--max-contamination', type=float, default=5.0)
     ps.add_argument('--recoded-min-completeness', type=float, default=85.0)
@@ -563,20 +799,33 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument('--out', required=True, help='output manifest TSV')
     ps.set_defaults(func=cmd_select)
 
-    pt = sub.add_parser('train', help='Train startle .model files for a selected manifest')
+    pt = sub.add_parser('train', help='Train startle -g 11,4 .model files for a selected manifest')
     pt.add_argument('--manifest', required=True, help='manifest TSV from `select`')
     pt.add_argument('--models-dir', required=True, help='directory for trained .model files')
     pt.add_argument('--shard', help='optional 0-indexed shard I/N for SLURM array jobs')
     pt.add_argument('--workers', type=int, default=8)
-    pt.add_argument('--no-auto-table', action='store_true',
-                    help='use metadata table_hint instead of `-g 11,4` when Codetta is absent')
     pt.add_argument('--model', default='coding-start-context-mix-length-beta-seed-overlap-gen-stopfree')
     pt.add_argument('--binary', default=str(paths.STARTLE_BIN))
     pt.set_defaults(func=cmd_train)
 
-    pc = sub.add_parser('cluster', help='Cluster trained models and build a startle-bank file')
+    pv = sub.add_parser('codetta', help='Run required Codetta verification on all startle-detected table-4 genomes')
+    pv.add_argument('--manifest', required=True, help='manifest TSV from `select`')
+    pv.add_argument('--models-dir', required=True, help='directory of trained .model files from `train`')
+    pv.add_argument('--codetta-dir', required=True, help='directory for Codetta inference files and summary.tsv')
+    pv.add_argument('--shard', help='optional 0-indexed shard I/N for SLURM array jobs')
+    pv.add_argument('--workers', type=int, default=4, help='genomes verified concurrently')
+    pv.add_argument('--codetta-jobs', type=int, default=2, help='hmmscan batches per genome')
+    pv.add_argument('--allow-missing', action='store_true')
+    pv.add_argument('--model', default='coding-start-context-mix-length-beta-seed-overlap-gen-stopfree')
+    pv.add_argument('--binary', default=str(paths.STARTLE_BIN))
+    pv.set_defaults(func=cmd_codetta)
+
+    pc = sub.add_parser('cluster', help='Cluster trained models (with required Codetta verification) into a bank')
     pc.add_argument('--manifest', required=True, help='manifest TSV from `select`')
     pc.add_argument('--models-dir', required=True, help='directory of trained .model files')
+    pc.add_argument('--codetta-dir', required=True, help='required directory of Codetta outputs from `codetta`')
+    pc.add_argument('--min-tga-used', type=int, default=DEFAULT_MIN_TGA_USED,
+                    help='minimum Codetta aligned TGA columns required to accept a table 4 or 25 call (default 100)')
     pc.add_argument('--dist-cache', help='optional directory to cache pairwise distance matrices (.npz)')
     pc.add_argument('--k-bact', type=int, default=68)
     pc.add_argument('--k-arch', type=int, default=20)
