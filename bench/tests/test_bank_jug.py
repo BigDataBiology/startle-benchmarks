@@ -217,6 +217,10 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
         'binary': str(fake_bin),
         'train_batch_size': 2,
         'eval_lengths': [2000, 20000],
+        'gc_window_sweep_banks': ['gdb_holdout'],
+        'gc_windows': [0.06],
+        'adapt_prior_sweep_bank': 'gdb_holdout',
+        'adapt_priors': [0.0],
         'banks': [
             {'name': 'gdb_full',    'holdout': False, 'k_bact': 2, 'k_arch': 1, 'k4': 1, 'k25': 0, 'weighting': 'inv_sqrt_family'},
             {'name': 'gdb_holdout', 'holdout': True,  'k_bact': 2, 'k_arch': 1, 'k4': 1, 'k25': 0, 'weighting': 'inv_sqrt_family'},
@@ -252,12 +256,14 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
         assert 'GCA_0002.1.model' in hold_spec
         assert 'MAG_t4_ok.model' in hold_spec
         assert 'MAG_t4_mixed' not in full_spec and 'MAG_t4_mixed' not in hold_spec
-        # Stage 5 evaluated only the held-out bank + pyrodigal-meta baseline!
+        # Stage 5 evaluated only the held-out bank (default + gc_window + adapt_prior) + pyrodigal-meta!
         report_path = Path(jug.value(space['results']['eval_report']))
         assert report_path.exists()
         rdf = pl.read_csv(report_path, separator='\t')
         assert set(rdf['bank'].to_list()) == {'gdb_holdout', 'pyrodigal-meta'}
         assert set(rdf['len_bp'].to_list()) == {2000, 20000}
+        assert set(rdf.filter(pl.col('bank') == 'gdb_holdout')['gc_window'].to_list()) == {'default', '0.06'}
+        assert set(rdf.filter(pl.col('bank') == 'gdb_holdout')['adapt_prior'].to_list()) == {'eb', '0.0'}
     finally:
         store.close()
 

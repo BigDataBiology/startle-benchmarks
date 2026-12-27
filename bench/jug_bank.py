@@ -22,8 +22,8 @@ workers by task name (`--name`):
     bench.bank_tasks.train_batch           1 thread, ~30-60 s per 50 genomes (~924 tasks)
     bench.bank_tasks.verify_codetta        $CODETTA_JOBS (default 2) threads, ~5-15 min/genome (~1k tasks)
     bench.bank_tasks.compute_stratum_dist  $CLUSTER_THREADS (default 8; use 16-32), ~1.5-2.5 h, ~16 GB RAM for b11
-    bench.bank_tasks.build_bank            1 thread, ~1-2 min, ~16 GB RAM per bank (22 banks: full + held-out)
-    bench.bank_tasks.eval_holdout_bank     1 thread, ~30-90 s per held-out bank (23-genome fragment benchmark)
+    bench.bank_tasks.build_bank            1 thread, ~1-2 min, ~16 GB RAM per bank (38 banks: 19 full + 19 held-out)
+    bench.bank_tasks.eval_holdout_bank     1 thread, ~1-2 min per eval (~54 tasks: k/weighting/alloc + gc_window + adapt_prior)
 
 Optional `$BANK_CONFIG` JSON file overrides defaults (e.g. custom `k` /
 weightings or an alternative output directory under `generated/`).
@@ -41,36 +41,56 @@ import polars as pl
 
 from bench import bank_hpc, bank_tasks, codetta as codetta_mod, globdb, paths
 
-DEFAULT_EVAL_LENGTHS = (500, 2000, 10000, 20000, 50000, 200000)
+DEFAULT_EVAL_LENGTHS = (500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000)
 
-# Build BOTH full production banks and held-out benchmark banks (excluding the
-# 22 benchmark families) across the meaningful `k` curve (25..400) and family
-# weightings (`none`, `inv_sqrt_family`, `inv_family`) from one shared pass.
+# Inference-time sweeps run automatically on held-out banks (Stage 5) to map
+# the speed-vs-accuracy Pareto frontier for shipped `startle --meta` defaults.
+DEFAULT_GC_WINDOW_SWEEP_BANKS = (
+    'globdb_r232_holdout_k50_wsqrt',
+    'globdb_r232_holdout_k75_wsqrt',
+    'globdb_r232_holdout_k100_wsqrt',
+    'globdb_r232_holdout_k150_wsqrt',
+    'globdb_r232_holdout_k200_wsqrt',
+    'globdb_r232_holdout_k300_wsqrt',
+)
+DEFAULT_GC_WINDOWS = (0.04, 0.06, 0.08, 0.10, 0.15)  # 0.12 is covered by default run
+DEFAULT_ADAPT_PRIOR_SWEEP_BANK = 'globdb_r232_holdout_k100_wsqrt'
+DEFAULT_ADAPT_PRIORS = (0.0, 50.0, 100.0, 200.0)     # EB default is covered by default run
+
+# Paired full + held-out bank specifications:
+# - 11-point k sweep (25..400, dense in 35..150) with inv_sqrt_family
+# - weighting sweep (none, inv_family) at k=50, 100, 200
+# - stratum allocation variants (bact-heavy, arch-heavy) at k=100
+_BANK_TEMPLATES = [
+    ('k25_wsqrt',           17,  4,  2,  2, 'inv_sqrt_family'),
+    ('k35_wsqrt',           24,  7,  2,  2, 'inv_sqrt_family'),
+    ('k50_wsqrt',           34, 10,  3,  3, 'inv_sqrt_family'),
+    ('k60_wsqrt',           41, 12,  4,  3, 'inv_sqrt_family'),
+    ('k75_wsqrt',           51, 15,  5,  4, 'inv_sqrt_family'),
+    ('k100_wsqrt',          68, 20,  6,  6, 'inv_sqrt_family'),
+    ('k125_wsqrt',          85, 25,  8,  7, 'inv_sqrt_family'),
+    ('k150_wsqrt',         102, 30, 10,  8, 'inv_sqrt_family'),
+    ('k200_wsqrt',         136, 40, 14, 10, 'inv_sqrt_family'),
+    ('k300_wsqrt',         208, 56, 22, 14, 'inv_sqrt_family'),
+    ('k400_wsqrt',         280, 72, 30, 18, 'inv_sqrt_family'),
+    ('k50_none',            34, 10,  3,  3, 'none'),
+    ('k50_winv',            34, 10,  3,  3, 'inv_family'),
+    ('k100_none',           68, 20,  6,  6, 'none'),
+    ('k100_winv',           68, 20,  6,  6, 'inv_family'),
+    ('k200_none',          136, 40, 14, 10, 'none'),
+    ('k200_winv',          136, 40, 14, 10, 'inv_family'),
+    ('k100_wsqrt_bacthi',   76, 14,  6,  4, 'inv_sqrt_family'),
+    ('k100_wsqrt_archhi',   60, 28,  6,  6, 'inv_sqrt_family'),
+]
+
 DEFAULT_BANKS = [
-    # Full (production) banks — ready to ship once the held-out sweep picks (k, weighting):
-    {'name': 'globdb_r232_full_k25_wsqrt',  'holdout': False, 'k_bact': 17,  'k_arch': 4,  'k4': 2,  'k25': 2,  'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_full_k50_wsqrt',  'holdout': False, 'k_bact': 34,  'k_arch': 10, 'k4': 3,  'k25': 3,  'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_full_k75_wsqrt',  'holdout': False, 'k_bact': 51,  'k_arch': 15, 'k4': 5,  'k25': 4,  'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_full_k100_wsqrt', 'holdout': False, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_full_k150_wsqrt', 'holdout': False, 'k_bact': 102, 'k_arch': 30, 'k4': 10, 'k25': 8,  'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_full_k200_wsqrt', 'holdout': False, 'k_bact': 136, 'k_arch': 40, 'k4': 14, 'k25': 10, 'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_full_k300_wsqrt', 'holdout': False, 'k_bact': 208, 'k_arch': 56, 'k4': 22, 'k25': 14, 'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_full_k400_wsqrt', 'holdout': False, 'k_bact': 280, 'k_arch': 72, 'k4': 30, 'k25': 18, 'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_full_k100_none',  'holdout': False, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'none'},
-    {'name': 'globdb_r232_full_k100_winv',  'holdout': False, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'inv_family'},
-    # Held-out (benchmark) banks — strictly exclude all 22 benchmark GTDB families:
-    {'name': 'globdb_r232_holdout_k25_wsqrt',  'holdout': True, 'k_bact': 17,  'k_arch': 4,  'k4': 2,  'k25': 2,  'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_holdout_k50_wsqrt',  'holdout': True, 'k_bact': 34,  'k_arch': 10, 'k4': 3,  'k25': 3,  'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_holdout_k75_wsqrt',  'holdout': True, 'k_bact': 51,  'k_arch': 15, 'k4': 5,  'k25': 4,  'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_holdout_k100_wsqrt', 'holdout': True, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_holdout_k150_wsqrt', 'holdout': True, 'k_bact': 102, 'k_arch': 30, 'k4': 10, 'k25': 8,  'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_holdout_k200_wsqrt', 'holdout': True, 'k_bact': 136, 'k_arch': 40, 'k4': 14, 'k25': 10, 'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_holdout_k300_wsqrt', 'holdout': True, 'k_bact': 208, 'k_arch': 56, 'k4': 22, 'k25': 14, 'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_holdout_k400_wsqrt', 'holdout': True, 'k_bact': 280, 'k_arch': 72, 'k4': 30, 'k25': 18, 'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_r232_holdout_k50_none',   'holdout': True, 'k_bact': 34,  'k_arch': 10, 'k4': 3,  'k25': 3,  'weighting': 'none'},
-    {'name': 'globdb_r232_holdout_k50_winv',   'holdout': True, 'k_bact': 34,  'k_arch': 10, 'k4': 3,  'k25': 3,  'weighting': 'inv_family'},
-    {'name': 'globdb_r232_holdout_k100_none',  'holdout': True, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'none'},
-    {'name': 'globdb_r232_holdout_k100_winv',  'holdout': True, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'inv_family'},
+    {
+        'name': f'globdb_r232_{split}_{tag}',
+        'holdout': split == 'holdout',
+        'k_bact': kb, 'k_arch': ka, 'k4': k4, 'k25': k25, 'weighting': wt,
+    }
+    for split in ('full', 'holdout')
+    for tag, kb, ka, k4, k25, wt in _BANK_TEMPLATES
 ]
 
 
@@ -191,19 +211,35 @@ def build_graph(cfg: dict) -> dict:
         for spec in effective_specs
     ]
 
-    # Stage 5: automatically benchmark every held-out bank (+ pyrodigal-meta
-    # baseline) on the 23-genome fragment suite into `eval/holdout_sweep.tsv`.
+    # Stage 5: automatically benchmark every held-out bank (at defaults, plus
+    # gc_window x k and adapt_prior sweeps) + pyrodigal-meta baseline into
+    # `eval/holdout_sweep.tsv`.
     eval_tasks = []
     eval_report = None
     if eval_holdout:
-        holdout_bank_tasks = [
-            bt for spec, bt in zip(effective_specs, built_banks) if spec.get('holdout')
-        ]
-        if holdout_bank_tasks:
-            eval_tasks = [
-                bank_tasks.eval_holdout_bank(bt, eval_lengths, binary, startle_hash)
-                for bt in holdout_bank_tasks
-            ]
+        holdout_by_name = {
+            spec['name']: bt
+            for spec, bt in zip(effective_specs, built_banks)
+            if spec.get('holdout')
+        }
+        if holdout_by_name:
+            for bt in holdout_by_name.values():
+                eval_tasks.append(bank_tasks.eval_holdout_bank(bt, eval_lengths, binary, startle_hash))
+            gc_sweep_banks = cfg.get('gc_window_sweep_banks', DEFAULT_GC_WINDOW_SWEEP_BANKS)
+            gc_windows = [float(x) for x in cfg.get('gc_windows', DEFAULT_GC_WINDOWS)]
+            for bname in gc_sweep_banks:
+                if bname in holdout_by_name:
+                    for gw in gc_windows:
+                        eval_tasks.append(bank_tasks.eval_holdout_bank(
+                            holdout_by_name[bname], eval_lengths, binary, startle_hash, gc_window=gw,
+                        ))
+            adapt_bank = cfg.get('adapt_prior_sweep_bank', DEFAULT_ADAPT_PRIOR_SWEEP_BANK)
+            adapt_priors = [float(x) for x in cfg.get('adapt_priors', DEFAULT_ADAPT_PRIORS)]
+            if adapt_bank in holdout_by_name:
+                for ap in adapt_priors:
+                    eval_tasks.append(bank_tasks.eval_holdout_bank(
+                        holdout_by_name[adapt_bank], eval_lengths, binary, startle_hash, adapt_prior=ap,
+                    ))
             eval_tasks.append(bank_tasks.eval_pyrodigal_baseline(eval_lengths))
             eval_report = bank_tasks.write_eval_report(eval_dir, eval_tasks)
 

@@ -335,6 +335,8 @@ def eval_holdout_bank(
     lengths: tuple[int, ...],
     binary: str,
     startle_hash: str,
+    gc_window: float | None = None,
+    adapt_prior: float | None = None,
 ) -> dict:
     """Stage 5a: evaluate one held-out bank via `startle --meta --bank` across
     all 23 benchmark genomes and fragment lengths (single-threaded)."""
@@ -344,6 +346,8 @@ def eval_holdout_bank(
         bank_path=bank_info['bank'],
         binary=binary,
         mode='startle-meta',
+        gc_window=gc_window,
+        adapt_prior=adapt_prior,
     )
     return {
         'bank': bank_info['name'],
@@ -353,6 +357,8 @@ def eval_holdout_bank(
         'k4': bank_info['k4'],
         'k25': bank_info['k25'],
         'weighting': bank_info['weighting'],
+        'gc_window': 'default' if gc_window is None else str(gc_window),
+        'adapt_prior': 'eb' if adapt_prior is None else str(adapt_prior),
         'bytes': bank_info['bytes'],
         'rows': metrics,
     }
@@ -371,6 +377,8 @@ def eval_pyrodigal_baseline(lengths: tuple[int, ...]) -> dict:
         'k4': 12,
         'k25': 0,
         'weighting': 'fixed',
+        'gc_window': 'n/a',
+        'adapt_prior': 'n/a',
         'bytes': 0,
         'rows': metrics,
     }
@@ -383,11 +391,12 @@ def write_eval_report(eval_dir: str, eval_results: list[dict]) -> str:
     edir = Path(eval_dir)
     edir.mkdir(parents=True, exist_ok=True)
     flat: list[dict] = []
+    meta_keys = ('bank', 'k', 'k_bact', 'k_arch', 'k4', 'k25', 'weighting', 'gc_window', 'adapt_prior', 'bytes')
     for res in eval_results:
-        meta = {k: res[k] for k in ('bank', 'k', 'k_bact', 'k_arch', 'k4', 'k25', 'weighting', 'bytes')}
+        meta = {k: res[k] for k in meta_keys}
         for row in res['rows']:
             flat.append({**meta, **row})
-    df = pl.DataFrame(flat).sort(['len_bp', 'weighting', 'k', 'bank']) if flat else pl.DataFrame()
+    df = pl.DataFrame(flat).sort(['len_bp', 'weighting', 'k', 'gc_window', 'adapt_prior', 'bank']) if flat else pl.DataFrame()
     out = edir / 'holdout_sweep.tsv'
     tmp = out.with_suffix('.tsv.tmp')
     df.write_csv(tmp, separator='\t')
