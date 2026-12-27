@@ -263,6 +263,8 @@ def build_bank(
         by_grp, stats = by_grp_full, stats_full
 
     weighting = bank_spec.get('weighting', 'inv_sqrt_family')
+    medoids_only = bool(bank_spec.get('medoids_only', False))
+    strip_member_comments = bool(bank_spec.get('strip_member_comments', False))
     kb = int(bank_spec.get('k_bact', 68))
     ka = int(bank_spec.get('k_arch', 20))
     k4 = int(bank_spec.get('k4', 6))
@@ -289,7 +291,9 @@ def build_bank(
                 dist, gcs = bank_build.load_or_compute_dist(grp, ge, workers=1, dist_cache=dcache)
         else:
             dist, gcs = bank_build.load_or_compute_dist(grp, ge, workers=1, dist_cache=dcache)
-        clusters.extend(bank.cluster_table(ge, k, grp, weighting=wt, workers=1, dist_and_gcs=(dist, gcs)))
+        clusters.extend(bank.cluster_table(
+            ge, k, grp, weighting=wt, workers=1, dist_and_gcs=(dist, gcs), medoids_only=medoids_only
+        ))
         del dist
 
     name = bank_spec['name']
@@ -300,8 +304,9 @@ def build_bank(
     spec_path = plain_path.with_suffix('.spec.tsv')
 
     split_tag = 'holdout' if holdout else 'full'
+    mode_tag = ' medoids_only=true' if medoids_only else ''
     comment = (
-        f"globdb-r232 split={split_tag} weight={weighting} codetta_min_tga={min_tga_used} "
+        f"globdb-r232 split={split_tag}{mode_tag} weight={weighting} codetta_min_tga={min_tga_used} "
         f"b11={len(by_grp['b11'])}->{kb} a11={len(by_grp['a11'])}->{ka} "
         f"t4={len(by_grp['t4'])}->{k4} t25={len(by_grp['t25'])}->{k25}"
     )
@@ -312,8 +317,13 @@ def build_bank(
     bank_build.write_portable_spec(
         spec_path, clusters, base_dir=base_dir, genome_by_model=genome_by_model, header_comment=comment
     )
-    subprocess.run([str(binary), 'bank', 'build', '-o', str(out_path),
-                    '--spec', str(spec_path), '--base-dir', str(base_dir), '--comment', comment], check=True)
+    cmd = [
+        str(binary), 'bank', 'build', '-o', str(out_path),
+        '--spec', str(spec_path), '--base-dir', str(base_dir), '--comment', comment,
+    ]
+    if strip_member_comments:
+        cmd.append('--strip-member-comments')
+    subprocess.run(cmd, check=True)
     return {
         'name': name,
         'bank': f'{out_dir}/{fname}',

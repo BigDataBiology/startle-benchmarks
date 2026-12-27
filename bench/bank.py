@@ -409,6 +409,7 @@ def cluster_table(
     weighting: str = 'none',
     workers: int = 1,
     dist_and_gcs: tuple[np.ndarray, list[float]] | None = None,
+    medoids_only: bool = False,
 ) -> list[tuple[str, list[Path]]]:
     if not entries:
         return []
@@ -420,7 +421,10 @@ def cluster_table(
     # Sort clusters by medoid GC (tie-broken by genome_id) for deterministic output.
     order = sorted(range(len(medoids)), key=lambda c: (gcs[medoids[c]], entries[medoids[c]][0]))
     for rank, c in enumerate(order):
-        members = [entries[i][2] for i in range(len(entries)) if assign[i] == c]
+        if medoids_only:
+            members = [entries[medoids[c]][2]]
+        else:
+            members = [entries[i][2] for i in range(len(entries)) if assign[i] == c]
         if not members:
             continue
         med_row = entries[medoids[c]][3]

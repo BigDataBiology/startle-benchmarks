@@ -564,6 +564,8 @@ def evaluate_meta_on_fragments(
                     bd['n_frags'] += bc['n_frags']
                     bd['tbl_ok'] += bc['tbl_ok']
                     bd['dgcs'].extend(bc['dgcs'])
+                fa.unlink(missing_ok=True)
+                out.unlink(missing_ok=True)
 
     rows: list[dict] = []
     for L in lengths:

@@ -71,6 +71,16 @@ DEFAULT_BANKS = [
     }
     for split in ('full', 'holdout')
     for tag, kb, ka, k4, k25, wt in _BANK_TEMPLATES
+] + [
+    # Compact k=5 medoid-only test bank (3 b11 + 1 a11 + 1 t4, ~90 KB) suitable
+    # for committing to startle's git repo as a CI/smoke-test bank.
+    {
+        'name': 'globdb_r232_test_k5_medoids',
+        'holdout': False,
+        'k_bact': 3, 'k_arch': 1, 'k4': 1, 'k25': 0,
+        'weighting': 'inv_sqrt_family',
+        'medoids_only': True,
+    },
 ]
 
 

@@ -149,6 +149,7 @@ def test_jug_bank_globdb_full_holdout_and_portable_specs(tmp_path, monkeypatch):
         'banks': [
             {'name': 'gdb_full',    'holdout': False, 'k_bact': 3, 'k_arch': 1, 'k4': 1, 'k25': 1, 'weighting': 'inv_sqrt_family'},
             {'name': 'gdb_holdout', 'holdout': True,  'k_bact': 2, 'k_arch': 1, 'k4': 1, 'k25': 1, 'weighting': 'inv_sqrt_family'},
+            {'name': 'gdb_medoid',  'holdout': False, 'k_bact': 1, 'k_arch': 1, 'k4': 1, 'k25': 0, 'weighting': 'inv_sqrt_family', 'medoids_only': True},
         ],
     }
     cfg_path = tmp_path / 'bank.json'
@@ -172,9 +173,13 @@ def test_jug_bank_globdb_full_holdout_and_portable_specs(tmp_path, monkeypatch):
 
         full_info = jug.value(space['results']['banks'][0])
         hold_info = jug.value(space['results']['banks'][1])
+        med_info = jug.value(space['results']['banks'][2])
         assert full_info['holdout'] is False and hold_info['holdout'] is True
         assert full_info['n_models'] == 6  # 3 b11 (incl ecoli + fp11.t11) + 1 a11 + 1 t4 + 1 t25
         assert hold_info['n_models'] == 5  # 2 b11 (ecoli held out!) + 1 a11 + 1 t4 + 1 t25
+        assert med_info['n_models'] == 3   # 1 b11 + 1 a11 + 1 t4 medoids only
+        med_spec_rows = [ln for ln in paths.resolve(med_info['spec']).read_text().splitlines() if ln and not ln.startswith('#')]
+        assert len(med_spec_rows) == 3     # exactly 1 genome per cluster (no pooling)
         assert full_info['stats']['excluded_startle_flags'] == 1
         assert full_info['stats']['excluded_weak_codetta'] == 1
         assert full_info['stats']['codetta_reverted_t11'] == 1
