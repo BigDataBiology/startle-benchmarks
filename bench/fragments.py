@@ -486,6 +486,122 @@ def _run_genome(args):
     return genome.genome_id, results
 
 
+def _safe_pct(num: int, den: int) -> float | None:
+    return None if den == 0 else round(100.0 * num / den, 4)
+
+
+def evaluate_meta_on_fragments(
+    lengths: tuple[int, ...] = (500, 2000, 10000, 20000, 50000, 200000),
+    bank_path: str | Path | None = None,
+    binary: str | Path = paths.STARTLE_BIN,
+    mode: str = 'startle-meta',
+    gc_window: float | None = None,
+    adapt_prior: float | None = None,
+) -> list[dict]:
+    """Evaluate `startle predict --meta --bank <bank_path>` (or `pyrodigal -p meta`)
+    single-threaded across all benchmark genomes and fragment `lengths`.
+
+    Returns one summary dict per length with sensitivity, precision, F1,
+    verified/silver start accuracy, table-choice accuracy, `|dGC|` quantiles,
+    and single-thread throughput (`mb_per_sec`)."""
+    genomes = datasets.load_manifest()
+    datasets.require_downloaded(genomes)
+    sources = datasets.load_sources()
+
+    pooled: dict[int, dict[str, dict[str, int]]] = {}
+    timing: dict[int, list[float]] = {}
+    bank_diag: dict[int, dict] = {}
+
+    with tempfile.TemporaryDirectory() as td_str:
+        td = Path(td_str)
+        for genome in genomes:
+            files = datasets.genome_files(genome.genome_id, sources)
+            ref = reference.load_reference(
+                genome.genome_id, files.genome, files.reference, files.verified,
+                genome.translation_table, files.silver,
+            )
+            seqs = seqio.read_fasta(files.genome)
+            for L in lengths:
+                frags = fragment_genome(seqs, L)
+                if not frags:
+                    continue
+                fa = td / f'{genome.genome_id}_{L}.fna'
+                out = td / f'{genome.genome_id}_{L}.gff'
+                write_fragments_fasta(frags, fa)
+                total_bp = sum(fr.length for fr in frags)
+                ref_genes, ref_excl, ver_genes, sil_genes = project_reference(frags, ref)
+
+                if mode == 'startle-meta':
+                    cmd = [str(binary), 'predict', '-i', str(fa), '-o', str(out), '--meta', '-v']
+                    if bank_path is not None:
+                        cmd += ['--bank', str(bank_path)]
+                    if gc_window is not None:
+                        cmd += ['--gc-window', str(gc_window)]
+                    if adapt_prior is not None:
+                        cmd += ['--adapt-prior', str(adapt_prior)]
+                elif mode == 'pyrodigal-meta':
+                    cmd = ['pyrodigal', '-i', str(fa), '-o', str(out), '-f', 'gff', '-p', 'meta', '-j', '1']
+                else:
+                    raise ValueError(f'unknown mode: {mode}')
+
+                t_s = time.monotonic()
+                proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
+                dt = time.monotonic() - t_s
+                preds = gff.read_cds(out)
+
+                slot = pooled.setdefault(L, {'ref': {}, 'ver': {}, 'sil': {}})
+                _add_counts(slot['ref'], score_fragments(preds, ref_genes, ref_excl))
+                if ver_genes:
+                    _add_counts(slot['ver'], score_fragments(preds, ref_genes, ref_excl, ver_genes))
+                if sil_genes:
+                    _add_counts(slot['sil'], score_fragments(preds, ref_genes, ref_excl, sil_genes))
+                tm = timing.setdefault(L, [0.0, 0.0])
+                tm[0] += dt
+                tm[1] += total_bp
+                if mode == 'startle-meta':
+                    bc = _parse_bank_choices(proc.stderr, genome.translation_table)
+                    bd = bank_diag.setdefault(L, {'n_frags': 0, 'tbl_ok': 0, 'dgcs': []})
+                    bd['n_frags'] += bc['n_frags']
+                    bd['tbl_ok'] += bc['tbl_ok']
+                    bd['dgcs'].extend(bc['dgcs'])
+
+    rows: list[dict] = []
+    for L in lengths:
+        if L not in pooled:
+            continue
+        r = pooled[L]['ref']
+        v = pooled[L]['ver']
+        s = pooled[L]['sil']
+        sens = _safe_pct(r['tp'], r['n_truth'])
+        prec = _safe_pct(r['tp'], r['n_pred'])
+        f1 = round(2.0 * sens * prec / (sens + prec), 4) if sens and prec and (sens + prec) > 0 else None
+        tm = timing[L]
+        bd = bank_diag.get(L)
+        if bd and bd['dgcs']:
+            ds = sorted(bd['dgcs'])
+            dgc_p50 = round(ds[min(len(ds) - 1, int(0.50 * len(ds)))], 4)
+            dgc_p95 = round(ds[min(len(ds) - 1, int(0.95 * len(ds)))], 4)
+            tbl_acc = _safe_pct(bd['tbl_ok'], bd['n_frags'])
+        else:
+            dgc_p50 = dgc_p95 = tbl_acc = None
+        rows.append({
+            'len_bp': L,
+            'sens': sens,
+            'prec': prec,
+            'f1': f1,
+            'comp_sens': _safe_pct(r['tp_comp'], r['n_truth_comp']),
+            'part_sens': _safe_pct(r['tp_part'], r['n_truth_part']),
+            'ver_start': _safe_pct(v.get('st_correct', 0), v.get('st_found', 0)),
+            'sil_start': _safe_pct(s.get('st_correct', 0), s.get('st_found', 0)),
+            'tbl_acc': tbl_acc,
+            'dgc_p50': dgc_p50,
+            'dgc_p95': dgc_p95,
+            'sec': round(tm[0], 3),
+            'mb_per_sec': round((tm[1] / 1e6) / tm[0], 3) if tm[0] > 0 else None,
+        })
+    return rows
+
+
 def _pct(num: int, den: int) -> str:
     return '   -  ' if den == 0 else f'{100.0 * num / den:6.2f}'
 

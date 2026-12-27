@@ -102,6 +102,7 @@ def test_jug_bank_end_to_end(tmp_path, monkeypatch):
         'binary': str(fake_bin),
         'train_batch_size': 3,
         'min_tga_used': 100,
+        'eval_holdout': False,
         'banks': [
             {'name': 'test_k4', 'k_bact': 2, 'k_arch': 1, 'k4': 1, 'k25': 1, 'weighting': 'inv_sqrt_family'},
         ],
@@ -190,11 +191,22 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
         spec = Path(cmd[cmd.index('--spec') + 1])
         out.write_text(f'FAKE-BANK\n{spec.read_text()}')
 
+    def fake_eval(lengths, bank_path=None, binary=None, mode='startle-meta', **kwargs):
+        return [{
+            'len_bp': L, 'sens': 97.0, 'prec': 96.5, 'f1': 96.75,
+            'comp_sens': 98.0, 'part_sens': 95.0, 'ver_start': 94.0, 'sil_start': 95.0,
+            'tbl_acc': 100.0 if mode == 'startle-meta' else None,
+            'dgc_p50': 0.01 if mode == 'startle-meta' else None,
+            'dgc_p95': 0.03 if mode == 'startle-meta' else None,
+            'sec': 1.0, 'mb_per_sec': 10.0,
+        } for L in lengths]
+
     monkeypatch.setattr(bank_hpc, '_run_startle_train', fake_train)
     monkeypatch.setattr(bank_hpc, '_codetta_verify_one', fake_codetta_verify)
     monkeypatch.setattr(codetta_mod, 'version', lambda: 'test-codetta-v1')
     monkeypatch.setattr(codetta_mod, 'ensure_resources', lambda v: tmp_path / 'res')
     monkeypatch.setattr(bank_tasks.subprocess, 'run', fake_subproc_run)
+    monkeypatch.setattr(bank_tasks.fragments, 'evaluate_meta_on_fragments', fake_eval)
 
     # Use $GLOBDB_DIR escape hatch with `globdb: true` and build BOTH full and holdout banks in one pass.
     monkeypatch.setenv('GLOBDB_DIR', str(gdb))
@@ -204,6 +216,7 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
         'globdb': True,
         'binary': str(fake_bin),
         'train_batch_size': 2,
+        'eval_lengths': [2000, 20000],
         'banks': [
             {'name': 'gdb_full',    'holdout': False, 'k_bact': 2, 'k_arch': 1, 'k4': 1, 'k25': 0, 'weighting': 'inv_sqrt_family'},
             {'name': 'gdb_holdout', 'holdout': True,  'k_bact': 2, 'k_arch': 1, 'k4': 1, 'k25': 0, 'weighting': 'inv_sqrt_family'},
@@ -239,6 +252,12 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
         assert 'GCA_0002.1.model' in hold_spec
         assert 'MAG_t4_ok.model' in hold_spec
         assert 'MAG_t4_mixed' not in full_spec and 'MAG_t4_mixed' not in hold_spec
+        # Stage 5 evaluated only the held-out bank + pyrodigal-meta baseline!
+        report_path = Path(jug.value(space['results']['eval_report']))
+        assert report_path.exists()
+        rdf = pl.read_csv(report_path, separator='\t')
+        assert set(rdf['bank'].to_list()) == {'gdb_holdout', 'pyrodigal-meta'}
+        assert set(rdf['len_bp'].to_list()) == {2000, 20000}
     finally:
         store.close()
 

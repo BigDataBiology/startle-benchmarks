@@ -22,7 +22,7 @@ from pathlib import Path
 import polars as pl
 from jug import TaskGenerator
 
-from . import bank, bank_hpc, codetta as codetta_mod, globdb
+from . import bank, bank_hpc, codetta as codetta_mod, fragments, globdb
 
 
 def file_sha256(path: str | Path) -> str:
@@ -313,10 +313,83 @@ def build_bank(
     subprocess.run([binary, 'bank', 'build', '-o', str(out_path),
                     '--spec', str(spec_path), '--comment', comment], check=True)
     return {
+        'name': name,
         'bank': str(out_path),
         'spec': str(spec_path),
         'holdout': holdout,
+        'k': kb + ka + k4 + k25,
+        'k_bact': kb,
+        'k_arch': ka,
+        'k4': k4,
+        'k25': k25,
+        'weighting': weighting,
         'n_models': len(clusters),
         'bytes': out_path.stat().st_size,
         'stats': stats,
     }
+
+
+@TaskGenerator
+def eval_holdout_bank(
+    bank_info: dict,
+    lengths: tuple[int, ...],
+    binary: str,
+    startle_hash: str,
+) -> dict:
+    """Stage 5a: evaluate one held-out bank via `startle --meta --bank` across
+    all 23 benchmark genomes and fragment lengths (single-threaded)."""
+    _ = startle_hash
+    metrics = fragments.evaluate_meta_on_fragments(
+        lengths=lengths,
+        bank_path=bank_info['bank'],
+        binary=binary,
+        mode='startle-meta',
+    )
+    return {
+        'bank': bank_info['name'],
+        'k': bank_info['k'],
+        'k_bact': bank_info['k_bact'],
+        'k_arch': bank_info['k_arch'],
+        'k4': bank_info['k4'],
+        'k25': bank_info['k25'],
+        'weighting': bank_info['weighting'],
+        'bytes': bank_info['bytes'],
+        'rows': metrics,
+    }
+
+
+@TaskGenerator
+def eval_pyrodigal_baseline(lengths: tuple[int, ...]) -> dict:
+    """Stage 5a baseline: evaluate `pyrodigal -p meta` on the exact same
+    23-genome fragment buckets."""
+    metrics = fragments.evaluate_meta_on_fragments(lengths=lengths, mode='pyrodigal-meta')
+    return {
+        'bank': 'pyrodigal-meta',
+        'k': 50,
+        'k_bact': 38,
+        'k_arch': 0,
+        'k4': 12,
+        'k25': 0,
+        'weighting': 'fixed',
+        'bytes': 0,
+        'rows': metrics,
+    }
+
+
+@TaskGenerator
+def write_eval_report(eval_dir: str, eval_results: list[dict]) -> str:
+    """Stage 5b: combine all held-out bank evaluations + pyrodigal baseline into
+    `holdout_sweep.tsv`."""
+    edir = Path(eval_dir)
+    edir.mkdir(parents=True, exist_ok=True)
+    flat: list[dict] = []
+    for res in eval_results:
+        meta = {k: res[k] for k in ('bank', 'k', 'k_bact', 'k_arch', 'k4', 'k25', 'weighting', 'bytes')}
+        for row in res['rows']:
+            flat.append({**meta, **row})
+    df = pl.DataFrame(flat).sort(['len_bp', 'weighting', 'k', 'bank']) if flat else pl.DataFrame()
+    out = edir / 'holdout_sweep.tsv'
+    tmp = out.with_suffix('.tsv.tmp')
+    df.write_csv(tmp, separator='\t')
+    os.replace(tmp, out)
+    return str(out)
