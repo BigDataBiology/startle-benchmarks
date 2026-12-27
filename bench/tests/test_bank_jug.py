@@ -231,3 +231,19 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
         assert 'MAG_t4_mixed' not in spec_text
     finally:
         store.close()
+
+
+def test_jug_bank_default_config_needs_no_bank_json(tmp_path, monkeypatch):
+    monkeypatch.delenv('BANK_CONFIG', raising=False)
+    cfg = jug_bank.load_config()
+    assert cfg['globdb'] is True
+    assert Path(cfg['work_dir']).name == 'bank_globdb_r232'
+    assert Path(cfg['work_dir']).parent.name == 'generated'
+
+    # Partial override JSON inherits generated/bank_globdb_r232 and globdb=True.
+    override = tmp_path / 'override.json'
+    override.write_text(json.dumps({'holdout_benchmark_families': True}))
+    cfg2 = jug_bank.load_config(override)
+    assert cfg2['globdb'] is True
+    assert cfg2['holdout_benchmark_families'] is True
+    assert Path(cfg2['work_dir']).parent.name == 'generated'

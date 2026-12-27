@@ -51,29 +51,32 @@ Four reproducible, resumable stages (sharing clustering primitives with `bench.b
 Example workflow (download GlobDB r232 publicly, or pass `--globdb-dir` / `$GLOBDB_DIR`)::
 
     # 0. Download public GlobDB r232 (skip if using an existing mirror via $GLOBDB_DIR)
-    python -m bench.globdb fetch
+    pixi run globdb-fetch
 
     # 1. Select clades (add --holdout-benchmark-families for benchmarking)
-    python -m bench.bank_hpc select --globdb --out work/selected_globdb.tsv
+    python -m bench.bank_hpc select --globdb --out generated/bank_globdb_r232/selected.tsv
 
-    # 2. Train models with startle -g 11,4 (or use bench/jug_bank.py on HPC)
+    # 2. Train models with startle -g 11,4 (or use `pixi run bank` via bench/jug_bank.py)
     python -m bench.bank_hpc train \\
-        --manifest work/selected_globdb.tsv --models-dir work/models --workers 64
+        --manifest generated/bank_globdb_r232/selected.tsv \\
+        --models-dir generated/bank_globdb_r232/models --workers 64
 
     # 3. Required Codetta verification on all startle-detected table-4 genomes
     python -m bench.bank_hpc codetta \\
-        --manifest work/selected_globdb.tsv \\
-        --models-dir work/models --codetta-dir work/codetta \\
+        --manifest generated/bank_globdb_r232/selected.tsv \\
+        --models-dir generated/bank_globdb_r232/models \\
+        --codetta-dir generated/bank_globdb_r232/codetta \\
         --workers 16 --codetta-jobs 4
 
     # 4. Cluster & build banks (reuse --dist-cache to sweep k and weighting)
     python -m bench.bank_hpc cluster \\
-        --manifest work/selected_globdb.tsv \\
-        --models-dir work/models --codetta-dir work/codetta \\
-        --dist-cache work/dist \\
+        --manifest generated/bank_globdb_r232/selected.tsv \\
+        --models-dir generated/bank_globdb_r232/models \\
+        --codetta-dir generated/bank_globdb_r232/codetta \\
+        --dist-cache generated/bank_globdb_r232/dist \\
         --k-bact 68 --k-arch 20 --k4 6 --k25 6 \\
         --weighting inv_sqrt_family --workers 64 \\
-        --out work/startle_globdb_k100.bank.gz
+        --out generated/bank_globdb_r232/banks/startle_globdb_k100.bank.gz
 """
 
 from __future__ import annotations

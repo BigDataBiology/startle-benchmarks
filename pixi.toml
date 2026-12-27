@@ -91,6 +91,11 @@ status = "jug status --jugdir generated/bench.jugdata bench/jug_all.py"
 cleanup = "jug cleanup --jugdir generated/bench.jugdata bench/jug_all.py"
 # Timing runs: separate jugfile and jugdir, run with a single worker only.
 time = { cmd = "jug execute --jugdir generated/timing.jugdata bench/jug_timing.py", depends-on = ["build"] }
+# Metagenomic model-bank builder on GlobDB r232 (downloads to external/collections/globdb_r232,
+# or point $GLOBDB_DIR at an existing mirror; writes everything to generated/bank_globdb_r232/).
+globdb-fetch = "python -m bench.globdb fetch"
+bank = { cmd = "jug execute --jugdir generated/bank.jugdata bench/jug_bank.py", depends-on = ["build"] }
+bank-status = "jug status --jugdir generated/bank.jugdata bench/jug_bank.py"
 report = "python -m bench.report"
 # kaci (genetic-code inference) on FASTA files or genomes by ID (bench/kaci.py; needs `pixi install -e kaci`)
 kaci = "python -m bench.kaci"

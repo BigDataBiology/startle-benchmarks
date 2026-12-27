@@ -1,29 +1,33 @@
 """Jugfile for building the GlobDB r232 metagenomic model bank on HPC.
 
-Point `$BANK_CONFIG` at a JSON config file describing the working directory and
-desired bank(s), then launch Jug workers across cluster nodes:
+Reads GlobDB r232 from `$GLOBDB_DIR` (mirror escape hatch) or
+`external/collections/globdb_r232` (populated by `pixi run globdb-fetch`), and
+writes all outputs to `generated/bank_globdb_r232/` using the Jug store at
+`generated/bank.jugdata`:
 
-    # Public default (after `python -m bench.globdb fetch`, or set $GLOBDB_DIR to an existing mirror):
-    BANK_CONFIG=work/bank.json jug execute --jugdir work/bank.jugdata bench/jug_bank.py
-    BANK_CONFIG=work/bank.json jug status  --jugdir work/bank.jugdata bench/jug_bank.py
+    # Standard GlobDB r232 build (no config file needed):
+    pixi run bank
+    pixi run bank-status
 
-Because the stages have different CPU/memory profiles, you can optionally route
-cluster jobs by task name (`--name`):
+    # Using an existing local/institutional GlobDB r232 mirror:
+    GLOBDB_DIR=/path/to/globdb_r232 pixi run bank
 
-    bench.bank_tasks.select_clades         1 thread, ~10 s
+Because the stages have different CPU/memory profiles, you can route cluster
+workers by task name (`--name`):
+
+    bench.bank_tasks.select_clades         1 thread, ~1-2 min
     bench.bank_tasks.train_batch           1 thread, ~30-60 s per 50 genomes
     bench.bank_tasks.verify_codetta        $CODETTA_JOBS (default 2) threads, ~5-15 min/genome
     bench.bank_tasks.compute_stratum_dist  $CLUSTER_THREADS (default 8) threads, ~2-16 GB RAM
     bench.bank_tasks.build_bank            1 thread, ~30 s per bank
 
-Example `work/bank.json` (uses `$GLOBDB_DIR` or `external/collections/globdb_r232`
-when `globdb: true`, or set `globdb_dir` explicitly as an escape hatch)::
+Optional `$BANK_CONFIG` JSON file overrides defaults (e.g. for held-out
+benchmark banks, custom `k`/weightings, or alternative output dirs under
+`generated/`)::
 
     {
-      "work_dir": "work/bank_globdb_r232",
-      "globdb": true,
-      "holdout_benchmark_families": false,
-      "preferred_max_contigs": 200,
+      "work_dir": "generated/bank_globdb_r232_holdout",
+      "holdout_benchmark_families": true,
       "max_genera_per_family": 0,
       "min_tga_used": 100,
       "train_batch_size": 50,
@@ -53,12 +57,14 @@ DEFAULT_BANKS = [
 
 
 def load_config(config_path: str | Path | None = None) -> dict:
-    p = Path(config_path) if config_path is not None else Path(os.environ['BANK_CONFIG'])
+    env_cfg = os.environ.get('BANK_CONFIG')
+    if config_path is None and not env_cfg:
+        return {'work_dir': str(paths.BANK_DIR), 'globdb': True}
+    p = Path(config_path) if config_path is not None else Path(env_cfg)
     cfg = json.loads(p.read_text())
+    cfg.setdefault('work_dir', str(paths.BANK_DIR))
     if not (cfg.get('globdb') or cfg.get('globdb_dir') or cfg.get('spire_meta') or cfg.get('progenomes_meta')):
-        raise ValueError(f'{p}: must set globdb/globdb_dir, spire_meta, or progenomes_meta')
-    if not cfg.get('work_dir'):
-        raise ValueError(f'{p}: must set work_dir')
+        cfg['globdb'] = True
     return cfg
 
 
@@ -172,5 +178,5 @@ def build_graph(cfg: dict) -> dict:
     }
 
 
-if __name__ != '__main__' and os.environ.get('BANK_CONFIG'):
+if __name__ == 'jug_bank':
     results = build_graph(load_config())

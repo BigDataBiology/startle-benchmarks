@@ -130,6 +130,8 @@ REPORTS_DIR = GENERATED_DIR / 'reports'
 # part depends on tasks of the tools part); the timing graph has its own.
 BENCH_JUGDIR = GENERATED_DIR / 'bench.jugdata'
 TIMING_JUGDIR = GENERATED_DIR / 'timing.jugdata'
+BANK_JUGDIR = GENERATED_DIR / 'bank.jugdata'
+BANK_DIR = GENERATED_DIR / 'bank_globdb_r232'
 # Copies of startle release builds, named by version (the binary's hash), so
 # that the MAG part of bench/jug_startle.py can stay on one build while the
 # reference genomes move on; kept beside the Jug store whose results they key.
