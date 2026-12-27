@@ -135,3 +135,99 @@ def test_jug_bank_end_to_end(tmp_path, monkeypatch):
         assert 't25_ok.model' in spec_text
     finally:
         store.close()
+
+
+def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
+    gdb = tmp_path / 'globdb_mirror'
+    chunk = gdb / 'globdb_r232_genome_fasta' / 'R232CHUNK000'
+    chunk.mkdir(parents=True)
+    gids = ['GCF_0001.1', 'GCA_0002.1', 'MAG_t4_ok', 'MAG_t4_mixed']
+    for gid in gids:
+        (chunk / f'{gid}.fa.gz').write_bytes(b'fake')
+
+    (gdb / 'globdb_r232_checkm2.tsv').write_text(
+        'Name\tCompleteness\tContamination\tTranslation_Table_Used\tTotal_Contigs\n'
+        'GCF_0001.1\t99.0\t0.1\t11\t1\n'
+        'GCA_0002.1\t95.0\t0.5\t11\t15\n'
+        'MAG_t4_ok\t92.0\t0.4\t4\t20\n'
+        'MAG_t4_mixed\t91.0\t1.0\t4\t30\n'
+    )
+    (gdb / 'globdb_r232_taxonomy.tsv').write_text(
+        'GCF_0001.1\td__Bacteria;p__P1;c__C1;o__O1;f__F1;g__G1;s__S1\n'
+        'GCA_0002.1\td__Archaea;p__PA;c__CA;o__OA;f__FA;g__GA;s__SA\n'
+        'MAG_t4_ok\td__Bacteria;p__Mycoplasmatota;c__Mollicutes;o__Mycoplasmatales;f__FM;g__GM;s__SM1\n'
+        'MAG_t4_mixed\td__Bacteria;p__Mycoplasmatota;c__Mollicutes;o__Mycoplasmatales;f__FM;g__GM;s__SM2\n'
+    )
+
+    fake_bin = tmp_path / 'fake_startle'
+    fake_bin.write_text('#!/bin/sh\nexit 0\n')
+    fake_bin.chmod(0o755)
+
+    codetta_seen: list[str] = []
+
+    def fake_train(row, binary, model_name, mpath, table_arg):
+        gid = row['genome_id']
+        tbl = 4 if gid.startswith('MAG_t4') else 11
+        mpath.write_text(_fake_model_text(tbl, gc_high=(gid == 'GCA_0002.1')))
+        if gid == 'MAG_t4_mixed':
+            mpath.with_suffix('.flags').write_text('mixed_code\n')
+        return True
+
+    def fake_codetta_verify(args):
+        row = args[0]
+        gid = row['genome_id']
+        codetta_seen.append(gid)
+        return {
+            'genome_id': gid, 'codetta_table': 4, 'tga': 'W',
+            'tga_n_aligned': 200, 'tga_n_used': 180, 'other_reassigned': '',
+            'ran': True, 'retrained_t11': False,
+        }
+
+    def fake_subproc_run(cmd, **kwargs):
+        out = Path(cmd[cmd.index('-o') + 1])
+        spec = Path(cmd[cmd.index('--spec') + 1])
+        out.write_text(f'FAKE-BANK\n{spec.read_text()}')
+
+    monkeypatch.setattr(bank_hpc, '_run_startle_train', fake_train)
+    monkeypatch.setattr(bank_hpc, '_codetta_verify_one', fake_codetta_verify)
+    monkeypatch.setattr(codetta_mod, 'version', lambda: 'test-codetta-v1')
+    monkeypatch.setattr(codetta_mod, 'ensure_resources', lambda v: tmp_path / 'res')
+    monkeypatch.setattr(bank_tasks.subprocess, 'run', fake_subproc_run)
+
+    # Use $GLOBDB_DIR escape hatch with `globdb: true` (no hardcoded mirror path in config).
+    monkeypatch.setenv('GLOBDB_DIR', str(gdb))
+    work = tmp_path / 'work_gdb'
+    cfg = {
+        'work_dir': str(work),
+        'globdb': True,
+        'binary': str(fake_bin),
+        'train_batch_size': 2,
+        'banks': [
+            {'name': 'gdb_k3', 'k_bact': 1, 'k_arch': 1, 'k4': 1, 'k25': 0, 'weighting': 'inv_sqrt_family'},
+        ],
+    }
+    cfg_path = tmp_path / 'gdb_bank.json'
+    cfg_path.write_text(json.dumps(cfg))
+    monkeypatch.setenv('BANK_CONFIG', str(cfg_path))
+
+    jugdir = str(tmp_path / 'gdb.jugdata')
+    jugfile = str(Path(jug_bank.__file__))
+    with pytest.raises(SystemExit) as exc:
+        jug.jug.main(['jug', 'execute', '--will-cite', '--jugdir', jugdir, jugfile])
+    assert exc.value.code in (0, None)
+    # MAG_t4_mixed was flagged by startle and must NOT be sent to Codetta!
+    assert codetta_seen == ['MAG_t4_ok']
+
+    store, space = jug.jug.init(jugfile, jugdir)
+    try:
+        bank_info = jug.value(space['results']['banks'][0])
+        assert bank_info['n_models'] == 3
+        assert bank_info['stats']['excluded_startle_flags'] == 1
+        assert bank_info['stats']['codetta_confirmed_t4'] == 1
+        spec_text = Path(bank_info['spec']).read_text()
+        assert 'GCF_0001.1.model' in spec_text
+        assert 'GCA_0002.1.model' in spec_text
+        assert 'MAG_t4_ok.model' in spec_text
+        assert 'MAG_t4_mixed' not in spec_text
+    finally:
+        store.close()

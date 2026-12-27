@@ -1,4 +1,4 @@
-"""Jug `@TaskGenerator` tasks for the 4-stage HPC proGenomes4 + SPIRE bank builder.
+"""Jug `@TaskGenerator` tasks for the 4-stage HPC GlobDB r232 (or SPIRE/proGenomes) bank builder.
 
 Used by `bench/jug_bank.py`, wrapping the core logic in `bench/bank_hpc.py`
 and `bench/bank.py` so the entire build runs reproducibly across cluster nodes
@@ -22,7 +22,7 @@ from pathlib import Path
 import polars as pl
 from jug import TaskGenerator
 
-from . import bank, bank_hpc, codetta as codetta_mod
+from . import bank, bank_hpc, codetta as codetta_mod, globdb
 
 
 def file_sha256(path: str | Path) -> str:
@@ -39,6 +39,8 @@ def cluster_threads() -> int:
 
 @TaskGenerator
 def select_clades(
+    globdb_dir: str | None,
+    globdb_meta_hash: str | None,
     spire_meta: str | None,
     spire_meta_hash: str | None,
     spire_fasta_template: str | None,
@@ -49,13 +51,19 @@ def select_clades(
     max_contamination: float,
     recoded_min_completeness: float,
     preferred_max_contigs: int,
+    max_genera_per_family: int,
     include_no_genus: bool,
     holdout_benchmark_families: bool,
     out_manifest: str,
 ) -> dict:
-    """Stage 1: deduplicate proGenomes4 + SPIRE HQ metadata and write manifest TSV."""
-    _ = (spire_meta_hash, progenomes_meta_hash)  # hashed by Jug to track metadata changes
+    """Stage 1: deduplicate GlobDB r232 (and/or SPIRE/proGenomes) HQ metadata
+    and write manifest TSV."""
+    _ = (globdb_meta_hash, spire_meta_hash, progenomes_meta_hash)  # hashed by Jug to track metadata changes
     frames: list[pl.DataFrame] = []
+    gdb_root: Path | None = None
+    if globdb_dir:
+        gdb_root = Path(globdb_dir)
+        frames.append(globdb.load_metadata(gdb_root))
     if progenomes_meta:
         frames.append(bank_hpc._normalize_metadata(Path(progenomes_meta), 'progenomes4', progenomes_fasta_template))
     if spire_meta:
@@ -66,9 +74,12 @@ def select_clades(
         max_contamination=max_contamination,
         recoded_min_completeness=recoded_min_completeness,
         preferred_max_contigs=preferred_max_contigs,
+        max_genera_per_family=max_genera_per_family,
         include_no_genus=include_no_genus,
         holdout_benchmark_families=holdout_benchmark_families,
     )
+    if gdb_root is not None:
+        selected = bank_hpc.attach_globdb_fasta_paths(selected, gdb_root)
     out = Path(out_manifest)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix('.tsv.tmp')
@@ -89,19 +100,20 @@ def train_batch(
     model_name: str,
     models_dir: str,
     batch_rows: list[dict],
-) -> list[tuple[str, int]]:
+) -> list[tuple[str, int, bool]]:
     """Stage 2: train a batch of genomes with `startle predict -g 11,4`,
-    returning `[(genome_id, fitted_table), ...]`."""
+    returning `[(genome_id, fitted_table, rejected_by_flag), ...]`."""
     _ = startle_hash
     mdir = Path(models_dir)
     mdir.mkdir(parents=True, exist_ok=True)
-    out: list[tuple[str, int]] = []
+    out: list[tuple[str, int, bool]] = []
     for row in batch_rows:
         gid = row['genome_id']
         mpath = bank_hpc.model_path_for(mdir, gid, forced_t11=False)
         bank_hpc._run_startle_train(row, binary, model_name, mpath, '11,4')
         tbl = bank_hpc.read_model_table(mpath)
-        out.append((gid, tbl))
+        rejected = bool(bank_hpc.read_model_flags(mdir, gid, forced_t11=False) & bank_hpc.REJECT_STARTLE_FLAGS)
+        out.append((gid, tbl, rejected))
     return out
 
 

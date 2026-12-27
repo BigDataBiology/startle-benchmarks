@@ -212,3 +212,78 @@ def test_dist_cache_roundtrip(tmp_path):
     d2, g2 = bank_hpc.load_or_compute_dist('b11', entries, workers=1, dist_cache=cache_dir)
     assert np.array_equal(d1, d2)
     assert g1 == g2
+
+
+def test_source_rank_contam_tier_and_max_genera_per_family():
+    df = pl.DataFrame({
+        'genome_id': [
+            'GCF_1', 'GCA_1', 'MAG_1',       # same genus G1 -> RefSeq wins
+            'GCA_2_hi', 'GCA_2_lo',          # same genus G2 -> contam < 2% wins over higher qscore? Wait: contam < 2 tier first
+            'GCF_f1_g1', 'GCF_f1_g2', 'GCF_f1_g3',  # 3 b11 genera in FamCap
+            'GCF_arch_1', 'GCF_arch_2', 'GCF_arch_3',  # 3 a11 genera in FamArch (never capped)
+            'GCF_t4_1', 'GCF_t4_2', 'GCF_t4_3',  # 3 recoded species in FamMyco (never capped)
+        ],
+        'source': [
+            'refseq', 'genbank', 'mag',
+            'genbank', 'genbank',
+            'refseq', 'refseq', 'refseq',
+            'refseq', 'refseq', 'refseq',
+            'refseq', 'refseq', 'refseq',
+        ],
+        'fasta_path': ['/f.fa'] * 14,
+        'species_cluster': [f'sp{i}' for i in range(14)],
+        'domain': ['Bacteria'] * 8 + ['Archaea'] * 3 + ['Bacteria'] * 3,
+        'phylum': ['P1'] * 8 + ['PA'] * 3 + ['Mycoplasmatota'] * 3,
+        'class': ['C'] * 14,
+        'order': ['O'] * 11 + ['Mycoplasmatales'] * 3,
+        'family': ['Fam1'] * 3 + ['Fam2'] * 2 + ['FamCap'] * 3 + ['FamArch'] * 3 + ['FamMyco'] * 3,
+        'genus': [
+            'G1', 'G1', 'G1',
+            'G2', 'G2',
+            'GC1', 'GC2', 'GC3',
+            'GA1', 'GA2', 'GA3',
+            'GM', 'GM', 'GM',
+        ],
+        'species': [f's{i}' for i in range(14)],
+        'completeness': [93.0, 99.0, 99.5, 99.5, 95.0, 99.0, 97.0, 95.0, 95.0, 95.0, 95.0, 92.0, 92.0, 92.0],
+        'contamination': [0.5, 0.1, 0.0, 3.0, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.2, 0.2, 0.2],
+        'n_contigs': [5, 2, 1, 10, 20, 1, 2, 3, 5, 5, 5, 5, 5, 5],
+        'gunc_pass': [True] * 14,
+        'table_hint': [11] * 11 + [4, 4, 4],
+    })
+    sel = bank_hpc.select_union_clades([df], max_genera_per_family=2)
+    ids = set(sel['genome_id'].to_list())
+    # RefSeq beats GenBank & MAG even with lower completeness.
+    assert 'GCF_1' in ids and 'GCA_1' not in ids and 'MAG_1' not in ids
+    # Low contamination (< 2%) beats 3% contamination even with lower completeness.
+    assert 'GCA_2_lo' in ids and 'GCA_2_hi' not in ids
+    # FamCap b11 capped at 2 best genera (GC1, GC2 kept; GC3 dropped).
+    assert {'GCF_f1_g1', 'GCF_f1_g2'}.issubset(ids)
+    assert 'GCF_f1_g3' not in ids
+    # Archaea and recoded candidates are NOT capped.
+    assert {'GCF_arch_1', 'GCF_arch_2', 'GCF_arch_3'}.issubset(ids)
+    assert {'GCF_t4_1', 'GCF_t4_2', 'GCF_t4_3'}.issubset(ids)
+
+
+def test_startle_warning_flags_exclude_chimeric_models(tmp_path):
+    models_dir = tmp_path / 'models'
+    codetta_dir = tmp_path / 'codetta'
+    models_dir.mkdir()
+    codetta_dir.mkdir()
+
+    for gid, tbl in [('clean', 11), ('chimera', 11), ('mixed_t4', 4), ('note_only', 11)]:
+        (models_dir / f'{gid}.model').write_text(f'startle-model v1\ntable {tbl}\n')
+    (models_dir / 'chimera.flags').write_text('not_one_genome\n')
+    (models_dir / 'mixed_t4.flags').write_text('mixed_code\n')
+    (models_dir / 'note_only.flags').write_text('heterogeneous_contigs\n')
+
+    rows = [
+        {'genome_id': gid, 'source': 'mag', 'domain': 'Bacteria', 'genus_clade_key': gid,
+         'completeness': 95.0, 'contamination': 0.5, 'n_contigs': 20}
+        for gid in ('clean', 'chimera', 'mixed_t4', 'note_only')
+    ]
+    # Note: mixed_t4 is flagged and excluded BEFORE Codetta is required!
+    by_grp, stats = bank_hpc.group_trained_models(rows, models_dir, codetta_dir)
+    assert stats['excluded_startle_flags'] == 2
+    assert stats['startle_t4'] == 0
+    assert [e[0] for e in by_grp['b11']] == ['clean', 'note_only']

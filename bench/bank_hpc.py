@@ -1,30 +1,35 @@
-"""Production / HPC metagenomic model-bank builder for the proGenomes4 + SPIRE union.
+"""Production / HPC metagenomic model-bank builder for GlobDB r232 (or SPIRE/proGenomes).
 
 Four reproducible, resumable stages (sharing clustering primitives with `bench.bank`):
 
 1. ``select``:
-   Reads SPIRE v1 HQ metadata and/or proGenomes4 metadata, filters to HQ genomes
+   Reads GlobDB r232 metadata (downloaded from public globdb.org via
+   `python -m bench.globdb fetch`, or an existing mirror via `--globdb-dir` /
+   `$GLOBDB_DIR`) and/or SPIRE/proGenomes metadata, filters to HQ genomes
    (`completeness >= 90`, `contamination < 5`, `gunc_pass`), and selects one
    representative per GTDB genus (plus lowest-rank fallback clades for
    `genus == null` unless `--named-genera-only`), keeping species-level
    resolution for candidate recoded lineages (metadata table 4/25 or curated
    recoded orders) so no recoded species are collapsed before training. Within
-   each clade, prefers proGenomes4 isolates over SPIRE MAGs, then assemblies
-   with `n_contigs <= 200`, then highest `completeness - 5 * contamination`,
-   then fewest contigs. Writes a deterministic manifest TSV.
+   each clade, prefers RefSeq isolates (`GCF_`) > proGenomes > GenBank (`GCA_`)
+   > MAGs, then assemblies with `n_contigs <= 200` and `contamination < 2%`,
+   then highest `completeness - 5 * contamination`, then fewest contigs. Writes
+   a deterministic manifest TSV.
 
 2. ``train``:
    Trains one `startle` `.model` file per manifest genome into `--models-dir`
    using `startle`'s built-in `-g 11,4` translation-table auto-detection (skips
    existing models for clean resume; supports `--shard I/N` for SLURM array
-   jobs).
+   jobs). Any `startle` quality warning flags (`not_one_genome`, `mixed_code`,
+   `weak_coding_model`, `no_genes`) are recorded in `<id>.flags` so chimeric or
+   degenerate MAGs are automatically excluded in `cluster`.
 
 3. ``codetta`` *(required)*:
-   Finds every manifest genome where `startle -g 11,4` fitted `table 4` and
-   runs pinned Codetta (`bench.codetta` / `bench.codetta_run`, `seed=0`) on
-   each one (resumable per genome under `--codetta-dir`; supports `--shard I/N`).
-   When Codetta assigns `table 11` (standard stop, i.e. a `startle` false
-   positive), re-trains that genome with `-g 11` into `<models-dir>/<id>.t11.model`.
+   Finds every manifest genome where `startle -g 11,4` fitted `table 4` (and
+   was not flagged as chimeric/degenerate) and runs pinned Codetta
+   (`bench.codetta` / `bench.codetta_run`, `seed=0`) on each one (resumable per
+   genome under `--codetta-dir`; supports `--shard I/N`). When Codetta assigns
+   `table 11`, re-trains that genome with `-g 11` into `<models-dir>/<id>.t11.model`.
    Table 4 (`TGA=W`) and Table 25 (`TGA=G`) assignments require at least
    `--min-tga-used` (default `100`) aligned TGA columns so small amounts of
    contamination cannot produce weak false positives.
@@ -37,40 +42,38 @@ Four reproducible, resumable stages (sharing clustering primitives with `bench.b
    - Codetta `25` with `tga_n_used >= 100` -> `t25` (species resolution)
    - Codetta `11`                          -> re-trained `.t11.model` in `b11`/`a11`
    - Codetta weak (`tga_n_used < 100`) or other code -> excluded
-   Deduplicates `b11`/`a11` to 1 best rep per `genus_clade_key`, computes
-   pairwise distance matrices (parallelized and optionally cached in
-   `--dist-cache`), runs deterministic weighted PAM (`k_medoids`), and pools
-   clusters via `startle bank build`.
+   Excludes any model carrying a `startle` warning flag (`not_one_genome`,
+   `mixed_code`, `weak_coding_model`, `no_genes`), deduplicates `b11`/`a11` to
+   1 best rep per `genus_clade_key`, computes pairwise distance matrices
+   (parallelized and optionally cached in `--dist-cache`), runs deterministic
+   weighted PAM (`k_medoids`), and pools clusters via `startle bank build`.
 
-Example HPC workflow::
+Example workflow (download GlobDB r232 publicly, or pass `--globdb-dir` / `$GLOBDB_DIR`)::
 
-    # 1. Select union clades (add --holdout-benchmark-families for benchmarking)
-    python -m bench.bank_hpc select \\
-        --spire-meta /data/spire/spire_v1_genome_metadata.tsv.gz \\
-        --spire-fasta-template '/data/spire/mags/{genome_id}.fa.gz' \\
-        --progenomes-meta /data/progenomes4/genomes.tsv.gz \\
-        --progenomes-fasta-template '/data/progenomes4/fna/{genome_id}.fna.gz' \\
-        --out work/selected_union.tsv
+    # 0. Download public GlobDB r232 (skip if using an existing mirror via $GLOBDB_DIR)
+    python -m bench.globdb fetch
 
-    # 2. Train models with startle -g 11,4 (single node or SLURM --shard I/N)
+    # 1. Select clades (add --holdout-benchmark-families for benchmarking)
+    python -m bench.bank_hpc select --globdb --out work/selected_globdb.tsv
+
+    # 2. Train models with startle -g 11,4 (or use bench/jug_bank.py on HPC)
     python -m bench.bank_hpc train \\
-        --manifest work/selected_union.tsv \\
-        --models-dir work/models --workers 64
+        --manifest work/selected_globdb.tsv --models-dir work/models --workers 64
 
     # 3. Required Codetta verification on all startle-detected table-4 genomes
     python -m bench.bank_hpc codetta \\
-        --manifest work/selected_union.tsv \\
+        --manifest work/selected_globdb.tsv \\
         --models-dir work/models --codetta-dir work/codetta \\
         --workers 16 --codetta-jobs 4
 
     # 4. Cluster & build banks (reuse --dist-cache to sweep k and weighting)
     python -m bench.bank_hpc cluster \\
-        --manifest work/selected_union.tsv \\
+        --manifest work/selected_globdb.tsv \\
         --models-dir work/models --codetta-dir work/codetta \\
         --dist-cache work/dist \\
         --k-bact 68 --k-arch 20 --k4 6 --k25 6 \\
         --weighting inv_sqrt_family --workers 64 \\
-        --out work/startle_v1_k100.bank.gz
+        --out work/startle_globdb_k100.bank.gz
 """
 
 from __future__ import annotations
@@ -87,14 +90,29 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from . import bank, codetta as codetta_mod, paths
+from . import bank, codetta as codetta_mod, globdb, paths
 
 # Curated GTDB recoded orders (matching data/spire_lineages.tsv), used ONLY in
 # `select` so candidate recoded lineages stay at species resolution until
 # `train` (`startle -g 11,4`) and `codetta` verify them from sequence evidence.
 RECODED_HINT_ORDERS = frozenset({'Absconditabacterales', 'BD1-5', 'Mycoplasmatales', 'Entomoplasmatales'})
 
+# `startle` stderr warning flags that indicate chimeric, mixed-code, or
+# degenerate assemblies unfit for pooling into a reference model bank.
+# (`heterogeneous_contigs` is a `note:`, not a warning, and is retained.)
+REJECT_STARTLE_FLAGS = frozenset({'not_one_genome', 'mixed_code', 'weak_coding_model', 'no_genes'})
+STARTLE_FLAG_RE = re.compile(r'^startle: warning: flag (\w+):', re.M)
+
 DEFAULT_MIN_TGA_USED = 100
+
+# Source ranking within a clade (lower = preferred): isolates before MAGs.
+SOURCE_RANK: dict[str, int] = {
+    'refseq': 0,
+    'progenomes4': 1,
+    'genbank': 2,
+    'mag': 3,
+    'spire': 3,
+}
 
 RANK_PREFIX_RE = re.compile(r'^[dpcofgs]__')
 
@@ -225,14 +243,18 @@ def select_union_clades(
     frames: list[pl.DataFrame],
     min_completeness: float = 90.0,
     max_contamination: float = 5.0,
+    preferred_max_contamination: float = 2.0,
     recoded_min_completeness: float = 85.0,
     preferred_max_contigs: int = 200,
+    max_genera_per_family: int = 0,
     include_no_genus: bool = True,
     holdout_benchmark_families: bool = False,
 ) -> pl.DataFrame:
-    """Combine proGenomes4 and SPIRE HQ metadata and select 1 representative per
-    clade (genus + optional no-genus fallback for table 11; species cluster for
-    candidate recoded lineages, later decided by `startle -g 11,4` + Codetta)."""
+    """Select 1 representative per clade from GlobDB r232 and/or SPIRE/proGenomes
+    metadata (genus + optional no-genus fallback for table 11; species cluster
+    for candidate recoded lineages, later decided by `startle -g 11,4` + Codetta).
+    If `max_genera_per_family > 0`, caps Bacterial table-11 (`b11`) clades per
+    GTDB family while keeping all Archaeal (`a11`) and recoded candidates."""
     if not frames:
         raise ValueError('at least one metadata source is required')
     df = pl.concat(frames, how='vertical_relaxed')
@@ -254,10 +276,12 @@ def select_union_clades(
         pl.col('table_hint').is_in([4, 25]).fill_null(False)
         | pl.col('order').is_in(RECODED_HINT_ORDERS).fill_null(False)
     ).fill_null(False)
+    source_rank_expr = pl.col('source').replace_strict(SOURCE_RANK, default=4, return_dtype=pl.Int64)
     df = df.with_columns(
         _is_recoded=is_recoded,
-        _source_rank=pl.when(pl.col('source') == 'progenomes4').then(0).otherwise(1),
+        _source_rank=source_rank_expr,
         _contig_tier=pl.when(pl.col('n_contigs').fill_null(999999) <= preferred_max_contigs).then(0).otherwise(1),
+        _contam_tier=pl.when(pl.col('contamination') < preferred_max_contamination).then(0).otherwise(1),
         _qscore=pl.col('completeness') - 5.0 * pl.col('contamination'),
     )
     df = df.filter(
@@ -291,18 +315,51 @@ def select_union_clades(
     )
 
     # Deterministic priority within each (stratum_hint, clade_key):
-    # proGenomes4 isolate > SPIRE MAG, then contiguous <= preferred_max_contigs,
-    # then highest quality score, then fewest contigs, then genome_id.
+    # RefSeq/proGenomes > GenBank > MAG, then contiguous <= preferred_max_contigs,
+    # then low contamination (< 2%), then highest qscore, then fewest contigs, then genome_id.
     selected = (
         df.sort(
-            ['_source_rank', '_contig_tier', '_qscore', 'n_contigs', 'genome_id'],
-            descending=[False, False, True, False, False],
+            ['_source_rank', '_contig_tier', '_contam_tier', '_qscore', 'n_contigs', 'genome_id'],
+            descending=[False, False, False, True, False, False],
         )
         .unique(subset=['stratum_hint', 'clade_key'], keep='first', maintain_order=True)
-        .sort(['stratum_hint', 'genome_id'])
-        .select(MANIFEST_COLUMNS)
     )
-    return selected
+    if max_genera_per_family > 0:
+        b11 = selected.filter(pl.col('stratum_hint') == 'b11')
+        rest = selected.filter(pl.col('stratum_hint') != 'b11')
+        b11 = (
+            b11.with_columns(_fam_key=pl.coalesce([pl.col('family'), pl.col('order'), pl.col('genome_id')]))
+            .sort(
+                ['_fam_key', '_source_rank', '_contig_tier', '_contam_tier', '_qscore', 'n_contigs', 'genome_id'],
+                descending=[False, False, False, False, True, False, False],
+            )
+            .with_columns(_fam_rank=pl.int_range(pl.len()).over('_fam_key'))
+            .filter(pl.col('_fam_rank') < max_genera_per_family)
+            .drop(['_fam_key', '_fam_rank'])
+        )
+        selected = pl.concat([b11, rest], how='vertical_relaxed')
+
+    return selected.sort(['stratum_hint', 'genome_id']).select(MANIFEST_COLUMNS)
+
+
+def attach_globdb_fasta_paths(selected: pl.DataFrame, globdb_dir: Path) -> pl.DataFrame:
+    """Resolve `fasta_path` for any selected rows with empty `fasta_path`
+    against `globdb_dir/globdb_r232_genome_fasta/`."""
+    need_ids = set(selected.filter(pl.col('fasta_path') == '')['genome_id'].to_list())
+    if not need_ids:
+        return selected
+    path_map = globdb.resolve_fasta_paths(globdb_dir, need_ids)
+    missing = sorted(need_ids - set(path_map))
+    if missing:
+        raise FileNotFoundError(
+            f'{len(missing)} selected GlobDB genomes missing FASTA files under {globdb_dir / globdb.FASTA_SUBDIR} '
+            f'(e.g. {missing[:5]})'
+        )
+    filled = [
+        path_map[gid] if (fp == '' or fp is None) else fp
+        for gid, fp in zip(selected['genome_id'].to_list(), selected['fasta_path'].to_list())
+    ]
+    return selected.with_columns(pl.Series('fasta_path', filled, dtype=pl.String))
 
 
 def parse_shard(spec: str | None) -> tuple[int, int]:
@@ -352,6 +409,19 @@ def _model_comment(row: dict) -> str:
     )
 
 
+def flags_path_for(models_dir: Path, genome_id: str, forced_t11: bool = False) -> Path:
+    safe_id = genome_id.replace('/', '_')
+    suffix = '.t11.flags' if forced_t11 else '.flags'
+    return models_dir / f'{safe_id}{suffix}'
+
+
+def read_model_flags(models_dir: Path, genome_id: str, forced_t11: bool = False) -> set[str]:
+    fpath = flags_path_for(models_dir, genome_id, forced_t11=forced_t11)
+    if not fpath.exists():
+        return set()
+    return {line.strip() for line in fpath.read_text().splitlines() if line.strip()}
+
+
 def _run_startle_train(row: dict, binary: str, model_name: str, mpath: Path, table_arg: str) -> bool:
     if mpath.exists() and mpath.stat().st_size > 0:
         return False
@@ -359,12 +429,18 @@ def _run_startle_train(row: dict, binary: str, model_name: str, mpath: Path, tab
     if not fa.exists():
         raise FileNotFoundError(f"{row['genome_id']}: FASTA not found at {fa}")
     tmp = mpath.with_suffix('.model.tmp')
-    subprocess.run(
+    res = subprocess.run(
         [binary, 'predict', '-i', str(fa), '-g', table_arg,
          '--model', model_name, '--save-model', str(tmp),
          '--model-comment', _model_comment(row)],
-        check=True, capture_output=True,
+        check=True, capture_output=True, text=True,
     )
+    flags = sorted(set(STARTLE_FLAG_RE.findall(res.stderr or '')))
+    fpath = mpath.with_suffix('.flags')
+    if flags:
+        fpath.write_text('\n'.join(flags) + '\n')
+    elif fpath.exists():
+        fpath.unlink()
     tmp.replace(mpath)
     return True
 
@@ -422,15 +498,16 @@ def _codetta_verify_one(
     }
 
 
-def _rank_key_for_dedup(row: dict, preferred_max_contigs: int = 200) -> tuple:
-    src_rank = 0 if row.get('source') == 'progenomes4' else 1
+def _rank_key_for_dedup(row: dict, preferred_max_contigs: int = 200, preferred_max_contam: float = 2.0) -> tuple:
+    src_rank = SOURCE_RANK.get(str(row.get('source') or ''), 4)
     n_ctgs = row.get('n_contigs')
     n_ctgs_i = int(n_ctgs) if n_ctgs is not None else 999999
     ctg_tier = 0 if n_ctgs_i <= preferred_max_contigs else 1
     comp = float(row.get('completeness') or 0.0)
     cont = float(row.get('contamination') or 0.0)
+    contam_tier = 0 if cont < preferred_max_contam else 1
     qscore = comp - 5.0 * cont
-    return (src_rank, ctg_tier, -qscore, n_ctgs_i, str(row.get('genome_id') or ''))
+    return (src_rank, ctg_tier, contam_tier, -qscore, n_ctgs_i, str(row.get('genome_id') or ''))
 
 
 def load_codetta_verifications(codetta_dir: Path, genome_ids: list[str]) -> tuple[dict[str, dict], list[str]]:
@@ -484,6 +561,7 @@ def group_trained_models(
     by_grp: dict[str, list[tuple[str, int, Path, dict]]] = {'b11': [], 'a11': [], 't4': [], 't25': []}
     stats = {
         'missing_models': 0,
+        'excluded_startle_flags': 0,
         'startle_t11': 0,
         'startle_t4': 0,
         'codetta_confirmed_t4': 0,
@@ -501,6 +579,9 @@ def group_trained_models(
         mpath = model_path_for(models_dir, gid, forced_t11=False)
         if not mpath.exists():
             stats['missing_models'] += 1
+            continue
+        if read_model_flags(models_dir, gid, forced_t11=False) & REJECT_STARTLE_FLAGS:
+            stats['excluded_startle_flags'] += 1
             continue
         tbl = read_model_table(mpath)
         if tbl == 11:
@@ -554,6 +635,9 @@ def group_trained_models(
                 missing_t11_ids.append(gid)
                 stats['missing_retrained_t11'] += 1
                 continue
+            if read_model_flags(models_dir, gid, forced_t11=True) & REJECT_STARTLE_FLAGS:
+                stats['excluded_startle_flags'] += 1
+                continue
             stats['codetta_reverted_t11'] += 1
             grp = 'a11' if row.get('domain') == 'Archaea' else 'b11'
             gkey = str(row.get('genus_clade_key') or row.get('genus') or row.get('family') or gid)
@@ -603,12 +687,16 @@ def load_or_compute_dist(
 
 def cmd_select(a: argparse.Namespace) -> int:
     frames: list[pl.DataFrame] = []
+    gdb_root: Path | None = None
+    if a.globdb or a.globdb_dir:
+        gdb_root = globdb.resolve_globdb_dir(a.globdb_dir)
+        frames.append(globdb.load_metadata(gdb_root))
     if a.progenomes_meta:
         frames.append(_normalize_metadata(Path(a.progenomes_meta), 'progenomes4', a.progenomes_fasta_template))
     if a.spire_meta:
         frames.append(_normalize_metadata(Path(a.spire_meta), 'spire', a.spire_fasta_template))
     if not frames:
-        raise SystemExit('error: specify at least one of --spire-meta or --progenomes-meta')
+        raise SystemExit('error: specify --globdb / --globdb-dir, --spire-meta, or --progenomes-meta')
 
     selected = select_union_clades(
         frames,
@@ -616,9 +704,13 @@ def cmd_select(a: argparse.Namespace) -> int:
         max_contamination=a.max_contamination,
         recoded_min_completeness=a.recoded_min_completeness,
         preferred_max_contigs=a.preferred_max_contigs,
+        max_genera_per_family=a.max_genera_per_family,
         include_no_genus=not a.named_genera_only,
         holdout_benchmark_families=a.holdout_benchmark_families,
     )
+    if gdb_root is not None:
+        selected = attach_globdb_fasta_paths(selected, gdb_root)
+
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     selected.write_csv(out, separator='\t')
@@ -663,9 +755,12 @@ def cmd_codetta(a: argparse.Namespace) -> int:
     t4_rows: list[dict] = []
     missing_models = 0
     for row in df.to_dicts():
-        mpath = model_path_for(models_dir, row['genome_id'], forced_t11=False)
+        gid = row['genome_id']
+        mpath = model_path_for(models_dir, gid, forced_t11=False)
         if not mpath.exists():
             missing_models += 1
+            continue
+        if read_model_flags(models_dir, gid, forced_t11=False) & REJECT_STARTLE_FLAGS:
             continue
         if read_model_table(mpath) == 4:
             t4_rows.append(row)
@@ -735,6 +830,7 @@ def cmd_cluster(a: argparse.Namespace) -> int:
     print(
         f"Loaded models: b11={len(by_grp['b11']):,} a11={len(by_grp['a11']):,} "
         f"t4={len(by_grp['t4']):,} t25={len(by_grp['t25']):,} | "
+        f"flagged_excl={stats['excluded_startle_flags']} | "
         f"startle_t4={stats['startle_t4']} -> codetta(t4={stats['codetta_confirmed_t4']}, "
         f"t25={stats['codetta_confirmed_t25']}, t11={stats['codetta_reverted_t11']}, "
         f"weak<{a.min_tga_used}={stats['excluded_weak_codetta']}, other={stats['excluded_other_code']})",
@@ -781,10 +877,13 @@ def cmd_cluster(a: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog='python -m bench.bank_hpc',
-                                description='4-stage HPC model-bank builder for proGenomes4 + SPIRE.')
+                                description='4-stage HPC model-bank builder for GlobDB r232 (or SPIRE/proGenomes).')
     sub = p.add_subparsers(dest='cmd', required=True)
 
     ps = sub.add_parser('select', help='Select deduplicated HQ clade representatives from metadata')
+    ps.add_argument('--globdb', action='store_true',
+                    help='use GlobDB r232 ($GLOBDB_DIR or external/collections/globdb_r232)')
+    ps.add_argument('--globdb-dir', help='explicit path to a GlobDB r232 directory (escape hatch for local mirrors)')
     ps.add_argument('--spire-meta', help='path to spire_v1_genome_metadata.tsv.gz')
     ps.add_argument('--spire-fasta-template', help='Python format template, e.g. /data/spire/{genome_id}.fa.gz')
     ps.add_argument('--progenomes-meta', help='path to proGenomes4 metadata TSV(.gz)')
@@ -793,6 +892,8 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument('--max-contamination', type=float, default=5.0)
     ps.add_argument('--recoded-min-completeness', type=float, default=85.0)
     ps.add_argument('--preferred-max-contigs', type=int, default=200)
+    ps.add_argument('--max-genera-per-family', type=int, default=0,
+                    help='optional cap on Bacterial table-11 genera per GTDB family (0 = uncapped)')
     ps.add_argument('--named-genera-only', action='store_true', help='drop genomes with genus == null')
     ps.add_argument('--holdout-benchmark-families', action='store_true',
                     help='strictly exclude the 22 benchmark GTDB families (for evaluation banks)')
