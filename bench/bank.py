@@ -234,48 +234,69 @@ def parse_model_signature(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarra
     return hex_c, motif, starts, gc
 
 
-def _jsd_block_worker(args: tuple[np.ndarray, np.ndarray, int, int, int]) -> tuple[int, int, np.ndarray]:
-    probs, p_log_p, i0, i1, block = args
+def _jsd_block_worker(args: tuple[np.ndarray, np.ndarray, int, int, int, np.dtype]) -> tuple[int, int, np.ndarray]:
+    probs, p_log_p, i0, i1, block, dtype = args
     n = probs.shape[0]
-    out = np.zeros((i1 - i0, n), dtype=np.float64)
+    half = dtype.type(0.5)
+    zero = dtype.type(0.0)
+    out = np.zeros((i1 - i0, n), dtype=dtype)
     for ii, i in enumerate(range(i0, i1)):
         pi = probs[i]
         plpi = p_log_p[i]
         for j0 in range(i + 1, n, block):
             j1 = min(n, j0 + block)
-            m = 0.5 * (pi + probs[j0:j1])
-            js = 0.5 * (plpi + p_log_p[j0:j1]) - np.sum(m * np.log(m), axis=1)
-            np.maximum(js, 0.0, out=js)
+            m = half * (pi + probs[j0:j1])
+            js = half * (plpi + p_log_p[j0:j1]) - np.sum(m * np.log(m), axis=1)
+            np.maximum(js, zero, out=js)
             out[ii, j0:j1] = js
     return i0, i1, out
 
 
-def jsd_matrix(probs: np.ndarray, block: int = 128, workers: int = 1) -> np.ndarray:
+def jsd_matrix(
+    probs: np.ndarray,
+    block: int = 128,
+    workers: int = 1,
+    dtype=None,
+) -> np.ndarray:
     """Pairwise Jensen-Shannon divergence for rows of `probs` (shape [N, D]),
     computed in cache-friendly blocks (and optionally across threads, since
-    NumPy releases the GIL during log/sum) with bit-for-bit identical output."""
-    n = probs.shape[0]
-    log_p = np.log(probs)
-    p_log_p = np.sum(probs * log_p, axis=1)
+    NumPy releases the GIL during log/sum) with in-place symmetrization and
+    bit-for-bit identical output."""
+    dt = np.dtype(probs.dtype if dtype is None else dtype)
+    p = np.asarray(probs, dtype=dt)
+    n = p.shape[0]
+    half = dt.type(0.5)
+    zero = dt.type(0.0)
+    log_p = np.log(p)
+    p_log_p = np.sum(p * log_p, axis=1)
     if workers > 1 and n >= 256:
-        step = max(16, n // (workers * 4))
-        chunks = [(probs, p_log_p, i0, min(n, i0 + step), block) for i0 in range(0, n, step)]
-        d = np.zeros((n, n), dtype=np.float64)
+        step = max(16, n // (workers * 16))
+        chunks = [(p, p_log_p, i0, min(n, i0 + step), block, dt) for i0 in range(0, n, step)]
+        d = np.zeros((n, n), dtype=dt)
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
             for i0, i1, sub in ex.map(_jsd_block_worker, chunks):
                 d[i0:i1] = sub
-        return d + d.T
-    d = np.zeros((n, n), dtype=np.float64)
+        # Symmetrize upper triangle into lower triangle in-place (no second N x N allocation).
+        sym_block = 1024
+        for i0 in range(0, n, sym_block):
+            i1 = min(n, i0 + sym_block)
+            if i0 > 0:
+                d[i0:i1, :i0] = d[:i0, i0:i1].T
+            sub = d[i0:i1, i0:i1]
+            tril = np.tril_indices(i1 - i0, k=-1)
+            sub[tril] = sub.T[tril]
+        return d
+    d = np.zeros((n, n), dtype=dt)
     for i in range(n):
-        pi = probs[i]
+        pi = p[i]
         plpi = p_log_p[i]
         for j0 in range(i + 1, n, block):
             j1 = min(n, j0 + block)
-            pj = probs[j0:j1]
-            m = 0.5 * (pi + pj)
+            pj = p[j0:j1]
+            m = half * (pi + pj)
             # JSD(p, q) = 0.5*(H(p) + H(q)) - H(m) => 0.5*(sum p log p + sum q log q) - sum m log m
-            js = 0.5 * (plpi + p_log_p[j0:j1]) - np.sum(m * np.log(m), axis=1)
-            np.maximum(js, 0.0, out=js)
+            js = half * (plpi + p_log_p[j0:j1]) - np.sum(m * np.log(m), axis=1)
+            np.maximum(js, zero, out=js)
             d[i, j0:j1] = js
             d[j0:j1, i] = js
     return d
@@ -284,17 +305,27 @@ def jsd_matrix(probs: np.ndarray, block: int = 128, workers: int = 1) -> np.ndar
 def k_medoids(dist: np.ndarray, k: int, weights: np.ndarray | None = None) -> tuple[list[int], np.ndarray]:
     """Deterministic PAM k-medoids: greedy BUILD (each new medoid maximizes
     weighted total cost reduction, avoiding outlier singletons) + alternating
-    update."""
+    update. Uses column blocking so large N (e.g. 43k) avoids N x N temporaries."""
     n = dist.shape[0]
     k = min(k, n)
     w = np.ones(n, dtype=np.float64) if weights is None else np.asarray(weights, dtype=np.float64)
+    col_block = 2048
     # PAM BUILD: first medoid minimizes weighted total distance; each subsequent
     # medoid maximizes sum_i w_i * max(0, cur_min_d[i] - dist[i, cand]).
-    first = int(np.argmin(w @ dist))
+    totals = np.empty(n, dtype=np.float64)
+    for j0 in range(0, n, col_block):
+        j1 = min(n, j0 + col_block)
+        totals[j0:j1] = w @ dist[:, j0:j1]
+    first = int(np.argmin(totals))
     medoids = [first]
-    cur_min = dist[:, first].copy()
+    cur_min = np.asarray(dist[:, first], dtype=np.float64).copy()
     while len(medoids) < k:
-        gains = w @ np.maximum(0.0, cur_min[:, None] - dist)
+        gains = np.empty(n, dtype=np.float64)
+        for j0 in range(0, n, col_block):
+            j1 = min(n, j0 + col_block)
+            diff = cur_min[:, None] - dist[:, j0:j1]
+            np.maximum(diff, 0.0, out=diff)
+            gains[j0:j1] = w @ diff
         gains[medoids] = -1.0
         nxt = int(np.argmax(gains))
         medoids.append(nxt)
@@ -335,23 +366,40 @@ def compute_family_weights(entries: list[tuple[str, int, Path, dict]], mode: str
 def compute_distance_matrix(
     entries: list[tuple[str, int, Path, dict]],
     workers: int = 1,
+    dtype=np.float32,
 ) -> tuple[np.ndarray, list[float]]:
     """Compute the combined pairwise distance matrix (coding-hexamer JSD +
-    0.5 * upstream motif PWM RMS + 0.5 * start-codon JSD) and per-entry GC."""
+    0.5 * upstream motif PWM RMS + 0.5 * start-codon JSD) and per-entry GC.
+
+    Accumulates the motif and start-codon terms in row blocks in-place so peak
+    RAM stays near a single `N x N` `float32` matrix (~7.4 GB for N=43,000)."""
+    dt = np.dtype(dtype)
     sigs = [parse_model_signature(e[2]) for e in entries]
-    hex_m = np.stack([s[0] for s in sigs])
-    motif_m = np.stack([s[1] for s in sigs])  # [N, 120]
-    st_m = np.stack([s[2] for s in sigs])     # [N, 3]
+    hex_m = np.stack([s[0] for s in sigs]).astype(dt, copy=False)
+    motif_m = np.stack([s[1] for s in sigs]).astype(np.float64, copy=False)  # [N, 120]
+    st_m = np.stack([s[2] for s in sigs]).astype(np.float64, copy=False)     # [N, 3]
     gcs = [s[3] for s in sigs]
 
-    d_hex = jsd_matrix(hex_m, workers=workers)
-    # Pairwise RMS Euclidean distance on the 30x4 upstream log-odds PWM.
-    sq = np.sum(motif_m * motif_m, axis=1)
-    d2 = np.maximum(0.0, sq[:, None] + sq[None, :] - 2.0 * (motif_m @ motif_m.T))
-    d_motif = np.sqrt(d2 / motif_m.shape[1])
-    d_st = jsd_matrix(st_m, workers=workers)
     # Balanced coding hexamers (p50 ~0.14) + GC-orthogonal motif PWM (0.5 * p50 ~0.19) + starts.
-    return d_hex + 0.5 * d_motif + 0.5 * d_st, gcs
+    d = jsd_matrix(hex_m, workers=workers, dtype=dt)
+    n = d.shape[0]
+    sq = np.sum(motif_m * motif_m, axis=1)
+    st_plp = np.sum(st_m * np.log(st_m), axis=1)
+    inv_motif_dim = 1.0 / motif_m.shape[1]
+    row_block = 1024
+    for i0 in range(0, n, row_block):
+        i1 = min(n, i0 + row_block)
+        # Pairwise RMS Euclidean distance on the 30x4 upstream log-odds PWM.
+        d2 = sq[i0:i1, None] + sq[None, :] - 2.0 * (motif_m[i0:i1] @ motif_m.T)
+        np.maximum(d2, 0.0, out=d2)
+        d[i0:i1] += (0.5 * np.sqrt(d2 * inv_motif_dim)).astype(dt)
+        # Pairwise start-codon (3-dim) JSD.
+        m_st = 0.5 * (st_m[i0:i1, None, :] + st_m[None, :, :])
+        js_st = 0.5 * (st_plp[i0:i1, None] + st_plp[None, :]) - np.sum(m_st * np.log(m_st), axis=2)
+        np.maximum(js_st, 0.0, out=js_st)
+        d[i0:i1] += (0.5 * js_st).astype(dt)
+    np.fill_diagonal(d, 0.0)
+    return d, gcs
 
 
 def cluster_table(

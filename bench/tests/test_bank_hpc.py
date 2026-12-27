@@ -287,3 +287,44 @@ def test_startle_warning_flags_exclude_chimeric_models(tmp_path):
     assert stats['excluded_startle_flags'] == 2
     assert stats['startle_t4'] == 0
     assert [e[0] for e in by_grp['b11']] == ['clean', 'note_only']
+
+
+def test_holdout_in_group_matches_holdout_in_select(tmp_path):
+    models_dir = tmp_path / 'models'
+    codetta_dir = tmp_path / 'codetta'
+    models_dir.mkdir()
+    codetta_dir.mkdir()
+
+    df = pl.DataFrame({
+        'genome_id': ['GCF_ecoli', 'GCF_bac_a', 'GCF_other1', 'GCF_other2'],
+        'source': ['refseq'] * 4,
+        'fasta_path': ['/f.fa'] * 4,
+        'species_cluster': ['s1', 's2', 's3', 's4'],
+        'domain': ['Bacteria'] * 4,
+        'phylum': ['Pseudomonadota', 'Bacillota', 'Actinomycetota', 'Bacteroidota'],
+        'class': ['C'] * 4,
+        'order': ['O'] * 4,
+        'family': ['Enterobacteriaceae', 'Bacillaceae_A', 'FamNovel1', 'FamNovel2'],
+        'genus': ['Escherichia', 'Bacillus_A', 'Gen1', 'Gen2'],
+        'species': ['s1', 's2', 's3', 's4'],
+        'completeness': [99.0] * 4,
+        'contamination': [0.1] * 4,
+        'n_contigs': [1] * 4,
+        'gunc_pass': [True] * 4,
+        'table_hint': [11] * 4,
+    })
+    for gid in df['genome_id'].to_list():
+        (models_dir / f'{gid}.model').write_text('startle-model v1\ntable 11\n')
+
+    sel_full = bank_hpc.select_union_clades([df], holdout_benchmark_families=False)
+    sel_hold = bank_hpc.select_union_clades([df], holdout_benchmark_families=True)
+
+    grp_via_select, _ = bank_hpc.group_trained_models(
+        sel_hold.to_dicts(), models_dir, codetta_dir, holdout_benchmark_families=False
+    )
+    grp_via_group, stats = bank_hpc.group_trained_models(
+        sel_full.to_dicts(), models_dir, codetta_dir, holdout_benchmark_families=True
+    )
+    assert stats['excluded_holdout'] == 2
+    assert [e[0] for e in grp_via_group['b11']] == ['GCF_other1', 'GCF_other2']
+    assert [e[0] for e in grp_via_group['b11']] == [e[0] for e in grp_via_select['b11']]

@@ -230,17 +230,39 @@ def build_bank(
     startle_hash: str,
 ) -> dict:
     """Stage 4b: cluster all four strata from cached distance matrices and
-    build a single `.bank.gz` file via `startle bank build`."""
+    build a single `.bank.gz` file via `startle bank build`.
+
+    When `bank_spec['holdout']` is True, slices the cached full-stratum
+    distance matrix down to the non-benchmark-family models in O(N^2) memory
+    copy (~2 s) rather than recomputing JSD from scratch (bit-for-bit
+    identical because pairwise distances depend only on the two models)."""
     _ = (codetta_summary, dist_infos, startle_hash)
+    import numpy as np
+
     df = pl.read_csv(manifest_info['manifest'], separator='\t', infer_schema_length=20000, null_values=[''])
-    by_grp, stats = bank_hpc.group_trained_models(
-        df.to_dicts(),
+    rows = df.to_dicts()
+    holdout = bool(bank_spec.get('holdout', False))
+    by_grp_full, stats_full = bank_hpc.group_trained_models(
+        rows,
         models_dir=Path(models_dir),
         codetta_dir=Path(codetta_dir),
         min_tga_used=min_tga_used,
         preferred_max_contigs=preferred_max_contigs,
         allow_missing=False,
+        holdout_benchmark_families=False,
     )
+    if holdout:
+        by_grp, stats = bank_hpc.group_trained_models(
+            rows,
+            models_dir=Path(models_dir),
+            codetta_dir=Path(codetta_dir),
+            min_tga_used=min_tga_used,
+            preferred_max_contigs=preferred_max_contigs,
+            allow_missing=False,
+            holdout_benchmark_families=True,
+        )
+    else:
+        by_grp, stats = by_grp_full, stats_full
 
     weighting = bank_spec.get('weighting', 'inv_sqrt_family')
     kb = int(bank_spec.get('k_bact', 68))
@@ -254,8 +276,21 @@ def build_bank(
         ge = by_grp[grp]
         if not ge or k <= 0:
             continue
-        dist, gcs = bank_hpc.load_or_compute_dist(grp, ge, workers=1, dist_cache=dcache)
+        if holdout and len(ge) < len(by_grp_full[grp]):
+            full_ge = by_grp_full[grp]
+            full_idx = {e[0]: i for i, e in enumerate(full_ge)}
+            if all(e[0] in full_idx for e in ge):
+                dist_full, gcs_full = bank_hpc.load_or_compute_dist(grp, full_ge, workers=1, dist_cache=dcache)
+                keep = [full_idx[e[0]] for e in ge]
+                dist = dist_full[np.ix_(keep, keep)]
+                gcs = [gcs_full[i] for i in keep]
+                del dist_full
+            else:
+                dist, gcs = bank_hpc.load_or_compute_dist(grp, ge, workers=1, dist_cache=dcache)
+        else:
+            dist, gcs = bank_hpc.load_or_compute_dist(grp, ge, workers=1, dist_cache=dcache)
         clusters.extend(bank.cluster_table(ge, k, grp, weighting=wt, workers=1, dist_and_gcs=(dist, gcs)))
+        del dist
 
     name = bank_spec['name']
     out_path = Path(out_dir) / (name if name.endswith(('.bank', '.bank.gz')) else f'{name}.bank.gz')
@@ -267,8 +302,9 @@ def build_bank(
             for mp in mpaths:
                 f.write(f'{cname}\t{mp}\n')
 
+    split_tag = 'holdout' if holdout else 'full'
     comment = (
-        f"union-bank weight={weighting} codetta_min_tga={min_tga_used} "
+        f"globdb-r232 split={split_tag} weight={weighting} codetta_min_tga={min_tga_used} "
         f"b11={len(by_grp['b11'])}->{kb} a11={len(by_grp['a11'])}->{ka} "
         f"t4={len(by_grp['t4'])}->{k4} t25={len(by_grp['t25'])}->{k25}"
     )
@@ -279,6 +315,7 @@ def build_bank(
     return {
         'bank': str(out_path),
         'spec': str(spec_path),
+        'holdout': holdout,
         'n_models': len(clusters),
         'bytes': out_path.stat().st_size,
         'stats': stats,

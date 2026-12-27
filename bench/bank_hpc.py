@@ -118,6 +118,15 @@ SOURCE_RANK: dict[str, int] = {
 }
 
 RANK_PREFIX_RE = re.compile(r'^[dpcofgs]__')
+GTDB_SUFFIX_RE = re.compile(r'_[A-Z]+$')
+
+
+def is_benchmark_family(family: str | None) -> bool:
+    """True if `family` (ignoring GTDB polyphyletic `_A`/`_B` suffixes) belongs
+    to the 22 held-out benchmark families in `bank.BENCHMARK_FAMILIES`."""
+    if not family:
+        return False
+    return GTDB_SUFFIX_RE.sub('', str(family)) in bank.BENCHMARK_FAMILIES
 
 MANIFEST_COLUMNS = [
     'genome_id', 'source', 'fasta_path', 'species_cluster',
@@ -544,6 +553,7 @@ def group_trained_models(
     min_tga_used: int = DEFAULT_MIN_TGA_USED,
     preferred_max_contigs: int = 200,
     allow_missing: bool = False,
+    holdout_benchmark_families: bool = False,
 ) -> tuple[dict[str, list[tuple[str, int, Path, dict]]], dict[str, int]]:
     """Assign each trained model to `(b11, a11, t4, t25)`:
 
@@ -557,12 +567,18 @@ def group_trained_models(
         (prevents weak contamination false positives)
       * `codetta_table is None` (exotic reassignment) -> excluded
 
+    If `holdout_benchmark_families` is True, excludes all genomes whose GTDB
+    family (stripped of `_[A-Z]+$` suffixes) is in `bank.BENCHMARK_FAMILIES`
+    before grouping so held-out benchmark banks share trained models and
+    Codetta verifications with the full bank without leakage.
+
     Table-11 models (`b11`/`a11`) are deduplicated to 1 best representative per
     `genus_clade_key`; verified `t4`/`t25` models stay at species resolution.
     """
     raw_t11: dict[tuple[str, str], list[tuple[str, int, Path, dict]]] = {}
     by_grp: dict[str, list[tuple[str, int, Path, dict]]] = {'b11': [], 'a11': [], 't4': [], 't25': []}
     stats = {
+        'excluded_holdout': 0,
         'missing_models': 0,
         'excluded_startle_flags': 0,
         'startle_t11': 0,
@@ -578,6 +594,9 @@ def group_trained_models(
 
     startle_t4_rows: list[tuple[dict, Path]] = []
     for row in rows:
+        if holdout_benchmark_families and is_benchmark_family(row.get('family')):
+            stats['excluded_holdout'] += 1
+            continue
         gid = row['genome_id']
         mpath = model_path_for(models_dir, gid, forced_t11=False)
         if not mpath.exists():
@@ -826,6 +845,7 @@ def cmd_cluster(a: argparse.Namespace) -> int:
             codetta_dir=codetta_dir,
             min_tga_used=a.min_tga_used,
             allow_missing=a.allow_missing,
+            holdout_benchmark_families=a.holdout_benchmark_families,
         )
     except ValueError as err:
         raise SystemExit(f'error: {err}') from err
@@ -938,6 +958,8 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument('--weighting', choices=('none', 'inv_sqrt_family', 'inv_family'), default='inv_sqrt_family')
     pc.add_argument('--workers', type=int, default=8)
     pc.add_argument('--allow-missing', action='store_true')
+    pc.add_argument('--holdout-benchmark-families', action='store_true',
+                    help='strictly exclude the 22 benchmark GTDB families before clustering')
     pc.add_argument('--comment', default='')
     pc.add_argument('--binary', default=str(paths.STARTLE_BIN))
     pc.add_argument('--out', required=True, help='output startle-bank path (.bank or .bank.gz)')

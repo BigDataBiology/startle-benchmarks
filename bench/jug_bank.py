@@ -1,11 +1,14 @@
-"""Jugfile for building the GlobDB r232 metagenomic model bank on HPC.
+"""Jugfile for building BOTH full (production) and held-out (benchmark)
+GlobDB r232 metagenomic model banks on HPC in one shared pass.
 
 Reads GlobDB r232 from `$GLOBDB_DIR` (mirror escape hatch) or
 `external/collections/globdb_r232` (populated by `pixi run globdb-fetch`), and
 writes all outputs to `generated/bank_globdb_r232/` using the Jug store at
-`generated/bank.jugdata`:
+`generated/bank.jugdata`. Trained models, Codetta verifications, and cached
+distance matrices are computed ONCE and reused across all 12 banks (5 full +
+7 held-out excluding the 22 benchmark GTDB families, zero data leakage):
 
-    # Standard GlobDB r232 build (no config file needed):
+    # Standard full + held-out GlobDB r232 build (no config file needed):
     pixi run bank
     pixi run bank-status
 
@@ -15,27 +18,14 @@ writes all outputs to `generated/bank_globdb_r232/` using the Jug store at
 Because the stages have different CPU/memory profiles, you can route cluster
 workers by task name (`--name`):
 
-    bench.bank_tasks.select_clades         1 thread, ~1-2 min
-    bench.bank_tasks.train_batch           1 thread, ~30-60 s per 50 genomes
-    bench.bank_tasks.verify_codetta        $CODETTA_JOBS (default 2) threads, ~5-15 min/genome
-    bench.bank_tasks.compute_stratum_dist  $CLUSTER_THREADS (default 8) threads, ~2-16 GB RAM
-    bench.bank_tasks.build_bank            1 thread, ~30 s per bank
+    bench.bank_tasks.select_clades         1 thread, ~2 min, ~2 GB RAM
+    bench.bank_tasks.train_batch           1 thread, ~30-60 s per 50 genomes (~924 tasks)
+    bench.bank_tasks.verify_codetta        $CODETTA_JOBS (default 2) threads, ~5-15 min/genome (~1k tasks)
+    bench.bank_tasks.compute_stratum_dist  $CLUSTER_THREADS (default 8; use 16-32), ~1.5-2.5 h, ~16 GB RAM for b11
+    bench.bank_tasks.build_bank            1 thread, ~1-2 min, ~16 GB RAM per bank (12 banks: full + held-out)
 
-Optional `$BANK_CONFIG` JSON file overrides defaults (e.g. for held-out
-benchmark banks, custom `k`/weightings, or alternative output dirs under
-`generated/`)::
-
-    {
-      "work_dir": "generated/bank_globdb_r232_holdout",
-      "holdout_benchmark_families": true,
-      "max_genera_per_family": 0,
-      "min_tga_used": 100,
-      "train_batch_size": 50,
-      "banks": [
-        {"name": "startle_r232_k50",  "k_bact": 34, "k_arch": 10, "k4": 3, "k25": 3, "weighting": "inv_sqrt_family"},
-        {"name": "startle_r232_k100", "k_bact": 68, "k_arch": 20, "k4": 6, "k25": 6, "weighting": "inv_sqrt_family"}
-      ]
-    }
+Optional `$BANK_CONFIG` JSON file overrides defaults (e.g. custom `k` /
+weightings or an alternative output directory under `generated/`).
 """
 
 from __future__ import annotations
@@ -50,9 +40,24 @@ import polars as pl
 
 from bench import bank_hpc, bank_tasks, codetta as codetta_mod, globdb, paths
 
+# Build BOTH full production banks and held-out benchmark banks (excluding the
+# 22 benchmark families) from a single shared training, Codetta, and distance-
+# matrix pass (zero duplicate compute, zero data leakage).
 DEFAULT_BANKS = [
-    {'name': 'globdb_k50_wsqrt', 'k_bact': 34, 'k_arch': 10, 'k4': 3, 'k25': 3, 'weighting': 'inv_sqrt_family'},
-    {'name': 'globdb_k100_wsqrt', 'k_bact': 68, 'k_arch': 20, 'k4': 6, 'k25': 6, 'weighting': 'inv_sqrt_family'},
+    # Full (production) banks:
+    {'name': 'globdb_r232_full_k50_wsqrt',  'holdout': False, 'k_bact': 34,  'k_arch': 10, 'k4': 3,  'k25': 3,  'weighting': 'inv_sqrt_family'},
+    {'name': 'globdb_r232_full_k100_wsqrt', 'holdout': False, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'inv_sqrt_family'},
+    {'name': 'globdb_r232_full_k200_wsqrt', 'holdout': False, 'k_bact': 136, 'k_arch': 40, 'k4': 12, 'k25': 12, 'weighting': 'inv_sqrt_family'},
+    {'name': 'globdb_r232_full_k100_none',  'holdout': False, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'none'},
+    {'name': 'globdb_r232_full_k100_winv',  'holdout': False, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'inv_family'},
+    # Held-out (benchmark) banks — strictly exclude all 22 benchmark GTDB families:
+    {'name': 'globdb_r232_holdout_k50_wsqrt',  'holdout': True, 'k_bact': 34,  'k_arch': 10, 'k4': 3,  'k25': 3,  'weighting': 'inv_sqrt_family'},
+    {'name': 'globdb_r232_holdout_k100_wsqrt', 'holdout': True, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'inv_sqrt_family'},
+    {'name': 'globdb_r232_holdout_k200_wsqrt', 'holdout': True, 'k_bact': 136, 'k_arch': 40, 'k4': 12, 'k25': 12, 'weighting': 'inv_sqrt_family'},
+    {'name': 'globdb_r232_holdout_k50_none',   'holdout': True, 'k_bact': 34,  'k_arch': 10, 'k4': 3,  'k25': 3,  'weighting': 'none'},
+    {'name': 'globdb_r232_holdout_k50_winv',   'holdout': True, 'k_bact': 34,  'k_arch': 10, 'k4': 3,  'k25': 3,  'weighting': 'inv_family'},
+    {'name': 'globdb_r232_holdout_k100_none',  'holdout': True, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'none'},
+    {'name': 'globdb_r232_holdout_k100_winv',  'holdout': True, 'k_bact': 68,  'k_arch': 20, 'k4': 6,  'k25': 6,  'weighting': 'inv_family'},
 ]
 
 
@@ -162,7 +167,7 @@ def build_graph(cfg: dict) -> dict:
     ]
     built_banks = [
         bank_tasks.build_bank(
-            spec, manifest_task, cod_summary, dist_tasks,
+            {'holdout': holdout, **spec}, manifest_task, cod_summary, dist_tasks,
             models_dir, codetta_dir, dist_cache, banks_dir,
             min_tga_used, preferred_max_contigs, binary, startle_hash,
         )

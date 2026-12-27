@@ -141,19 +141,21 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
     gdb = tmp_path / 'globdb_mirror'
     chunk = gdb / 'globdb_r232_genome_fasta' / 'R232CHUNK000'
     chunk.mkdir(parents=True)
-    gids = ['GCF_0001.1', 'GCA_0002.1', 'MAG_t4_ok', 'MAG_t4_mixed']
+    gids = ['GCF_0001.1', 'GCF_ecoli.1', 'GCA_0002.1', 'MAG_t4_ok', 'MAG_t4_mixed']
     for gid in gids:
         (chunk / f'{gid}.fa.gz').write_bytes(b'fake')
 
     (gdb / 'globdb_r232_checkm2.tsv').write_text(
         'Name\tCompleteness\tContamination\tTranslation_Table_Used\tTotal_Contigs\n'
         'GCF_0001.1\t99.0\t0.1\t11\t1\n'
+        'GCF_ecoli.1\t99.5\t0.1\t11\t1\n'
         'GCA_0002.1\t95.0\t0.5\t11\t15\n'
         'MAG_t4_ok\t92.0\t0.4\t4\t20\n'
         'MAG_t4_mixed\t91.0\t1.0\t4\t30\n'
     )
     (gdb / 'globdb_r232_taxonomy.tsv').write_text(
         'GCF_0001.1\td__Bacteria;p__P1;c__C1;o__O1;f__F1;g__G1;s__S1\n'
+        'GCF_ecoli.1\td__Bacteria;p__Pseudomonadota;c__Gamma;o__Ent;f__Enterobacteriaceae;g__Escherichia;s__E coli\n'
         'GCA_0002.1\td__Archaea;p__PA;c__CA;o__OA;f__FA;g__GA;s__SA\n'
         'MAG_t4_ok\td__Bacteria;p__Mycoplasmatota;c__Mollicutes;o__Mycoplasmatales;f__FM;g__GM;s__SM1\n'
         'MAG_t4_mixed\td__Bacteria;p__Mycoplasmatota;c__Mollicutes;o__Mycoplasmatales;f__FM;g__GM;s__SM2\n'
@@ -168,7 +170,7 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
     def fake_train(row, binary, model_name, mpath, table_arg):
         gid = row['genome_id']
         tbl = 4 if gid.startswith('MAG_t4') else 11
-        mpath.write_text(_fake_model_text(tbl, gc_high=(gid == 'GCA_0002.1')))
+        mpath.write_text(_fake_model_text(tbl, gc_high=(gid in ('GCA_0002.1', 'GCF_ecoli.1'))))
         if gid == 'MAG_t4_mixed':
             mpath.with_suffix('.flags').write_text('mixed_code\n')
         return True
@@ -194,7 +196,7 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
     monkeypatch.setattr(codetta_mod, 'ensure_resources', lambda v: tmp_path / 'res')
     monkeypatch.setattr(bank_tasks.subprocess, 'run', fake_subproc_run)
 
-    # Use $GLOBDB_DIR escape hatch with `globdb: true` (no hardcoded mirror path in config).
+    # Use $GLOBDB_DIR escape hatch with `globdb: true` and build BOTH full and holdout banks in one pass.
     monkeypatch.setenv('GLOBDB_DIR', str(gdb))
     work = tmp_path / 'work_gdb'
     cfg = {
@@ -203,7 +205,8 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
         'binary': str(fake_bin),
         'train_batch_size': 2,
         'banks': [
-            {'name': 'gdb_k3', 'k_bact': 1, 'k_arch': 1, 'k4': 1, 'k25': 0, 'weighting': 'inv_sqrt_family'},
+            {'name': 'gdb_full',    'holdout': False, 'k_bact': 2, 'k_arch': 1, 'k4': 1, 'k25': 0, 'weighting': 'inv_sqrt_family'},
+            {'name': 'gdb_holdout', 'holdout': True,  'k_bact': 2, 'k_arch': 1, 'k4': 1, 'k25': 0, 'weighting': 'inv_sqrt_family'},
         ],
     }
     cfg_path = tmp_path / 'gdb_bank.json'
@@ -220,15 +223,22 @@ def test_jug_bank_globdb_and_flag_exclusion(tmp_path, monkeypatch):
 
     store, space = jug.jug.init(jugfile, jugdir)
     try:
-        bank_info = jug.value(space['results']['banks'][0])
-        assert bank_info['n_models'] == 3
-        assert bank_info['stats']['excluded_startle_flags'] == 1
-        assert bank_info['stats']['codetta_confirmed_t4'] == 1
-        spec_text = Path(bank_info['spec']).read_text()
-        assert 'GCF_0001.1.model' in spec_text
-        assert 'GCA_0002.1.model' in spec_text
-        assert 'MAG_t4_ok.model' in spec_text
-        assert 'MAG_t4_mixed' not in spec_text
+        full_info = jug.value(space['results']['banks'][0])
+        hold_info = jug.value(space['results']['banks'][1])
+        assert full_info['holdout'] is False
+        assert hold_info['holdout'] is True
+        assert full_info['n_models'] == 4  # 2 b11 (incl ecoli) + 1 a11 + 1 t4
+        assert hold_info['n_models'] == 3  # 1 b11 (ecoli held out!) + 1 a11 + 1 t4
+        assert full_info['stats']['excluded_startle_flags'] == 1
+        assert hold_info['stats']['excluded_holdout'] == 1
+        full_spec = Path(full_info['spec']).read_text()
+        hold_spec = Path(hold_info['spec']).read_text()
+        assert 'GCF_ecoli.1.model' in full_spec
+        assert 'GCF_ecoli.1.model' not in hold_spec
+        assert 'GCF_0001.1.model' in hold_spec
+        assert 'GCA_0002.1.model' in hold_spec
+        assert 'MAG_t4_ok.model' in hold_spec
+        assert 'MAG_t4_mixed' not in full_spec and 'MAG_t4_mixed' not in hold_spec
     finally:
         store.close()
 
