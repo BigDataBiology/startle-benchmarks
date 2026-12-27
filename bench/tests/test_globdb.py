@@ -85,6 +85,12 @@ def test_load_metadata_and_resolve_fastas(tmp_path, compressed, chunked):
         assert Path(fp).exists()
         assert gid in Path(fp).name
 
+    relmap = globdb.resolve_fasta_relpaths(root, set(by_id))
+    assert set(relmap) == set(by_id)
+    for gid, rel in relmap.items():
+        assert not Path(rel).is_absolute()
+        assert (root / rel).exists()
+
 
 def test_fetch_verifies_md5_and_extracts(tmp_path, monkeypatch):
     # Build tiny synthetic archives and pin their MD5s in globdb.FILES.

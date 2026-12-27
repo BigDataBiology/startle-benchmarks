@@ -123,10 +123,10 @@ def _strip_fasta_ext(name: str) -> str | None:
     return None
 
 
-def resolve_fasta_paths(globdb_dir: Path, genome_ids: set[str]) -> dict[str, str]:
-    """Map each requested GlobDB `genome_id` to its FASTA path under
-    `globdb_dir/globdb_r232_genome_fasta/` (supports both chunked `R232CHUNK*`
-    subdirectories and flat layouts)."""
+def resolve_fasta_relpaths(globdb_dir: Path, genome_ids: set[str]) -> dict[str, str]:
+    """Map each requested GlobDB `genome_id` to its POSIX path *relative to
+    `globdb_dir`* under `globdb_r232_genome_fasta/` (supports both chunked
+    `R232CHUNK*` subdirectories and flat layouts)."""
     fasta_root = globdb_dir / FASTA_SUBDIR
     if not fasta_root.exists():
         raise FileNotFoundError(
@@ -145,7 +145,7 @@ def resolve_fasta_paths(globdb_dir: Path, genome_ids: set[str]) -> dict[str, str
             elif entry.is_file():
                 gid = _strip_fasta_ext(entry.name)
                 if gid in need:
-                    found[gid] = entry.path
+                    found[gid] = Path(entry.path).relative_to(globdb_dir).as_posix()
                     need.remove(gid)
     for sub in sorted(subdirs):
         if not need:
@@ -154,15 +154,21 @@ def resolve_fasta_paths(globdb_dir: Path, genome_ids: set[str]) -> dict[str, str
             for entry in it:
                 gid = _strip_fasta_ext(entry.name)
                 if gid in need:
-                    found[gid] = entry.path
+                    found[gid] = Path(entry.path).relative_to(globdb_dir).as_posix()
                     need.remove(gid)
     return found
 
 
+def resolve_fasta_paths(globdb_dir: Path, genome_ids: set[str]) -> dict[str, str]:
+    """Map each requested GlobDB `genome_id` to its full FASTA path under
+    `globdb_dir/globdb_r232_genome_fasta/`."""
+    return {gid: str(globdb_dir / rel) for gid, rel in resolve_fasta_relpaths(globdb_dir, genome_ids).items()}
+
+
 def load_metadata(globdb_dir: Path) -> pl.DataFrame:
-    """Load GlobDB r232 CheckM2 + taxonomy tables into `bank_hpc`'s unified
-    metadata schema (with placeholder `fasta_path` filled after clade selection
-    so we only scan FASTA directories for selected genomes)."""
+    """Load GlobDB r232 CheckM2 + taxonomy tables into `bank_build`'s schema
+    (with empty `fasta_rel` filled after clade selection so we only scan FASTA
+    directories for selected genomes)."""
     c2_path = find_table(globdb_dir, f'globdb_{RELEASE}_checkm2')
     tax_path = find_table(globdb_dir, f'globdb_{RELEASE}_taxonomy')
 
@@ -190,7 +196,7 @@ def load_metadata(globdb_dir: Path) -> pl.DataFrame:
     out = df.with_columns([
         pl.col('Name').cast(pl.String).alias('genome_id'),
         source_expr.alias('source'),
-        pl.lit('').alias('fasta_path'),
+        pl.lit('').alias('fasta_rel'),
         pl.col('Name').cast(pl.String).alias('species_cluster'),
         pl.col('gtdb_taxonomy').str.extract(r'd__([^;]+)').replace({'': None}).alias('domain'),
         pl.col('gtdb_taxonomy').str.extract(r'p__([^;]+)').replace({'': None}).alias('phylum'),
@@ -202,12 +208,11 @@ def load_metadata(globdb_dir: Path) -> pl.DataFrame:
         pl.col('Completeness').cast(pl.Float64).alias('completeness'),
         pl.col('Contamination').cast(pl.Float64).alias('contamination'),
         pl.col('Total_Contigs').cast(pl.Int64).alias('n_contigs'),
-        pl.lit(True).alias('gunc_pass'),
         pl.col('Translation_Table_Used').cast(pl.Int64).alias('table_hint'),
     ]).select([
-        'genome_id', 'source', 'fasta_path', 'species_cluster',
+        'genome_id', 'source', 'fasta_rel', 'species_cluster',
         'domain', 'phylum', 'class', 'order', 'family', 'genus', 'species',
-        'completeness', 'contamination', 'n_contigs', 'gunc_pass', 'table_hint',
+        'completeness', 'contamination', 'n_contigs', 'table_hint',
     ])
     return out.filter(pl.col('completeness').is_not_null() & pl.col('contamination').is_not_null())
 
