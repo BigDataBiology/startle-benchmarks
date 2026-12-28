@@ -27,7 +27,15 @@ DEFAULT_EVAL_LENGTHS = (500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 2000
 
 DEFAULT_GC_WINDOW_SWEEP_BANKS = (
     'globdb_r232_holdout_k50_wsqrt',
+    'globdb_r232_holdout_k55_wsqrt',
+    'globdb_r232_holdout_k60_wsqrt',
+    'globdb_r232_holdout_k65_wsqrt',
+    'globdb_r232_holdout_k70_wsqrt',
     'globdb_r232_holdout_k75_wsqrt',
+    'globdb_r232_holdout_k80_wsqrt',
+    'globdb_r232_holdout_k85_wsqrt',
+    'globdb_r232_holdout_k90_wsqrt',
+    'globdb_r232_holdout_k95_wsqrt',
     'globdb_r232_holdout_k100_wsqrt',
     'globdb_r232_holdout_k150_wsqrt',
     'globdb_r232_holdout_k200_wsqrt',
@@ -38,15 +46,22 @@ DEFAULT_ADAPT_PRIOR_SWEEP_BANK = 'globdb_r232_holdout_k100_wsqrt'
 DEFAULT_ADAPT_PRIORS = (0.0, 50.0, 100.0, 200.0)     # EB default is covered by default run
 
 # Paired full + held-out bank specifications:
-# - 11-point k sweep (25..400, dense in 35..150) with inv_sqrt_family
+# - 18-point k sweep (25..400, step 5 across 50..100) with inv_sqrt_family
 # - weighting sweep (none, inv_family) at k=50, 100, 200
 # - stratum allocation variants (bact-heavy, arch-heavy) at k=100
 _BANK_TEMPLATES = [
     ('k25_wsqrt',           17,  4,  2,  2, 'inv_sqrt_family'),
     ('k35_wsqrt',           24,  7,  2,  2, 'inv_sqrt_family'),
     ('k50_wsqrt',           34, 10,  3,  3, 'inv_sqrt_family'),
+    ('k55_wsqrt',           37, 11,  4,  3, 'inv_sqrt_family'),
     ('k60_wsqrt',           41, 12,  4,  3, 'inv_sqrt_family'),
+    ('k65_wsqrt',           44, 13,  4,  4, 'inv_sqrt_family'),
+    ('k70_wsqrt',           48, 14,  4,  4, 'inv_sqrt_family'),
     ('k75_wsqrt',           51, 15,  5,  4, 'inv_sqrt_family'),
+    ('k80_wsqrt',           54, 16,  5,  5, 'inv_sqrt_family'),
+    ('k85_wsqrt',           58, 17,  5,  5, 'inv_sqrt_family'),
+    ('k90_wsqrt',           62, 18,  5,  5, 'inv_sqrt_family'),
+    ('k95_wsqrt',           65, 19,  6,  5, 'inv_sqrt_family'),
     ('k100_wsqrt',          68, 20,  6,  6, 'inv_sqrt_family'),
     ('k125_wsqrt',          85, 25,  8,  7, 'inv_sqrt_family'),
     ('k150_wsqrt',         102, 30, 10,  8, 'inv_sqrt_family'),
