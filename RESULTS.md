@@ -10,7 +10,7 @@ before the release.*
 
 ## Complete genomes
 
-23 genomes, pooled (sums of counts, not means of rates); startle at `d71f10f`:
+23 genomes, pooled (sums of counts, not means of rates); startle at `fdd0236`:
 
 | | 3′ sensitivity | 3′ precision | Verified starts | Silver starts |
 |---|---:|---:|---:|---:|
