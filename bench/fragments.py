@@ -1,4 +1,4 @@
-"""Metagenomic fragment benchmark (PLAN.md, "Metagenomic mode: fragment benchmark").
+"""Metagenomic fragment benchmark (results: RESULTS.md, "Fragments: metagenomic mode").
 
 Cuts genomes into fixed-length simulated contigs (e.g. 0.5, 1, 2, 5, 10, 20,
 50, 100, 200 kb), projects reference genes, verified/silver starts, and

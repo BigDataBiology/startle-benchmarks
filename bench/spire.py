@@ -1,5 +1,5 @@
 """Selection of SPIRE MAGs for the scale panels and the test of translation
-table detection (``PLAN.md``, "Scale panels").
+table detection (``DATASETS.md``, "SPIRE MAGs").
 
 SPIRE (Schmidt et al., *Nucleic Acids Res.* 2024) lists 1,158,553 medium or
 better quality MAGs with CheckM2 quality, CheckM2's translation table (11 or
