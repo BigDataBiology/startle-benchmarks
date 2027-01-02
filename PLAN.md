@@ -521,6 +521,30 @@ technology. SPIRE MAGs are also stratified by habitat.
   lengths, table-25 Patescibacteria fragments, mixed communities and phages, a
   large held-out MAG collection, and (stretch goal) habitat-restricted banks.
 
+## Transcriptomics and metatranscriptomics mode (post-v0.2.0)
+
+Revisit dedicated transcriptomic / metatranscriptomic support after v0.2.0:
+
+- **5′ UTRs and open-5′ starts:** transcripts frequently carry short 5′ UTRs
+  (10–60 bp) or are leaderless (0 bp), leaving no in-frame stop upstream of the
+  true start. Emitting internal starts alongside the 5′-edge partial candidate
+  (general fix, helpful on genomic contigs too) plus an RNA-specific prior
+  against mid-gene 5′ cuts (since a transcript's 5′ end is usually a TSS rather
+  than a random genomic shear point), and handling missing upstream RBS context
+  on leaderless / very short 5′ UTRs (`pos < 30`).
+- **Strandedness:** optional `--stranded` / `+`-strand-only mode for
+  strand-specific RNA-seq / metatranscriptome assemblies (halves false-positive
+  search space and avoids antisense over-calling).
+- **Short contigs, operons, and model selection:** transcripts are often
+  single-gene (300–2,000 bp) or polycistronic operons, with different effective
+  intergenic spacing / coding density than genomic contigs and GC bias toward
+  expressed CDSs + rRNA/tRNA contamination (watch for spurious calls on
+  structured ncRNAs like rRNA/tRNA/tmRNA).
+- **Benchmarking:** build a transcript / metatranscriptome evaluation panel
+  (e.g., simulated transcripts with realistic bacterial 5′/3′ UTR lengths and
+  polycistronic operons from the curated genomes, plus real bacterial RNA-seq
+  and metatranscriptome assemblies).
+
 ## Open questions
 
 - Should the 3′ reference move from the StartLink-exp annotation snapshots to
